@@ -1,0 +1,975 @@
+'use client';
+
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { useAuth } from '@/components/AuthContext';
+import {
+  Clock,
+  Save,
+  CheckCircle,
+  AlertTriangle,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  FileText,
+  Upload,
+  Trash2,
+  Bookmark,
+  Check,
+  X,
+  Eye,
+  Maximize2,
+  ChevronRight,
+  Layers,
+} from 'lucide-react';
+
+const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+interface McqQuestionItem {
+  questionNumber: number;
+  numOptions: number;
+}
+
+interface CqQuestionItem {
+  questionNumber: number;
+  title: string | null;
+  marks: number;
+}
+
+interface CqFile {
+  id: string;
+  cqQuestionNumber: number;
+  fileName: string;
+  fileUrl: string;
+  fileType: string;
+  fileSize: number;
+  uploadedAt: string;
+}
+
+export default function TakeExamPage() {
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const params = useParams();
+  const examId = params?.id as string;
+
+  // Exam and submission data
+  const [exam, setExam] = useState<any>(null);
+  const [submission, setSubmission] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Split-screen state
+  const [splitPercent, setSplitPercent] = useState(50);
+  const isDraggingRef = useRef(false);
+  const [mobileTab, setMobileTab] = useState<'paper' | 'answers'>('answers');
+
+  // Section tabs on right panel: 'mcq' | 'cq'
+  const [sectionTab, setSectionTab] = useState<'mcq' | 'cq'>('mcq');
+
+  // Student answer state: { [qNum]: "A" | "B" ... }
+  const [answers, setAnswers] = useState<Record<number, string>>({});
+  // Marked for review array: [1, 3, ...]
+  const [markedForReview, setMarkedForReview] = useState<number[]>([]);
+  // Uploaded CQ files list
+  const [cqFiles, setCqFiles] = useState<CqFile[]>([]);
+
+  // Timer state
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showSubmitModal, setShowSubmitModal] = useState(false);
+
+  // Autosave state
+  const [autosaveStatus, setAutosaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
+  const answersRef = useRef(answers);
+  const markedRef = useRef(markedForReview);
+  answersRef.current = answers;
+  markedRef.current = markedForReview;
+
+  // Question paper viewing & zoom
+  const [zoomLevel, setZoomLevel] = useState(100);
+  const [docxHtml, setDocxHtml] = useState<string | null>(null);
+  const [loadingDocx, setLoadingDocx] = useState(false);
+
+  // CQ file uploading progress by CQ number: { [cqNum]: boolean }
+  const [uploadingCq, setUploadingCq] = useState<Record<number, boolean>>({});
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+
+  // Load exam and start/resume submission
+  const initExam = async () => {
+    try {
+      setLoading(true);
+      // 1. Fetch exam public details (without answer keys)
+      const res = await fetch(`/api/student/exams/${examId}`);
+      if (res.status === 401) {
+        router.push('/login');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load exam');
+
+      setExam(data.exam);
+
+      // If student already finished, redirect to result
+      if (data.submission?.status === 'SUBMITTED' || data.submission?.status === 'GRADED') {
+        router.push(`/student/exams/${examId}/result`);
+        return;
+      }
+
+      // If active submission exists, restore state
+      if (data.submission && data.submission.status === 'IN_PROGRESS') {
+        setSubmission(data.submission);
+        setAnswers(data.submission.answers || {});
+        setMarkedForReview(data.submission.markedForReview || []);
+        setCqFiles(data.submission.cqFiles || []);
+        setRemainingSeconds(data.submission.remainingSeconds ?? data.exam.durationMinutes * 60);
+      } else {
+        // Start new session
+        const startRes = await fetch(`/api/student/exams/${examId}/start`, { method: 'POST' });
+        const startData = await startRes.json();
+        if (!startRes.ok) throw new Error(startData.error || 'Failed to start exam session');
+
+        setSubmission(startData.submission);
+        setRemainingSeconds(startData.remainingSeconds);
+      }
+
+      // If question paper is docx, fetch HTML conversion
+      if (data.exam.questionPaperType === 'docx' && data.exam.questionPaperUrl) {
+        loadDocxPreview(data.exam.questionPaperUrl);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Error loading exam');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadDocxPreview = async (url: string) => {
+    setLoadingDocx(true);
+    try {
+      const res = await fetch(`/api/docx-preview?url=${encodeURIComponent(url)}`);
+      const data = await res.json();
+      if (data.html) {
+        setDocxHtml(data.html);
+      }
+    } catch (e) {
+      console.error('Failed to load docx preview', e);
+    } finally {
+      setLoadingDocx(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!authLoading) {
+      if (!user) {
+        router.push('/login');
+        return;
+      }
+      if (examId) initExam();
+    }
+  }, [user, authLoading, examId]);
+
+  // Countdown timer effect
+  useEffect(() => {
+    if (remainingSeconds === null || remainingSeconds <= 0 || isSubmitting) return;
+
+    const interval = setInterval(() => {
+      setRemainingSeconds((prev) => {
+        if (prev === null || prev <= 1) {
+          clearInterval(interval);
+          handleAutoSubmit('Time has expired! Submitting your exam automatically...');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [remainingSeconds, isSubmitting]);
+
+  // Periodic autosave every 5 seconds
+  useEffect(() => {
+    if (!submission || isSubmitting) return;
+
+    const interval = setInterval(async () => {
+      try {
+        setAutosaveStatus('saving');
+        const res = await fetch(`/api/student/exams/${examId}/autosave`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            answers: answersRef.current,
+            markedForReview: markedRef.current,
+          }),
+        });
+
+        const data = await res.json();
+        if (data.timeExpired) {
+          handleAutoSubmit('Exam time is up.');
+          return;
+        }
+        setAutosaveStatus('saved');
+      } catch {
+        setAutosaveStatus('error');
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [submission, examId, isSubmitting]);
+
+  // Prevent accidental page leave / reload
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!isSubmitting) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isSubmitting]);
+
+  // Resizable split divider mouse drag handlers
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    isDraggingRef.current = true;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!isDraggingRef.current) return;
+      const windowWidth = window.innerWidth;
+      const newPercent = (moveEvent.clientX / windowWidth) * 100;
+      if (newPercent >= 20 && newPercent <= 80) {
+        setSplitPercent(newPercent);
+      }
+    };
+
+    const handleMouseUp = () => {
+      isDraggingRef.current = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  }, []);
+
+  // Answer selection
+  const handleSelectOption = (qNum: number, opt: string) => {
+    setAnswers((prev) => ({
+      ...prev,
+      [qNum]: opt,
+    }));
+  };
+
+  const handleClearAnswer = (qNum: number) => {
+    setAnswers((prev) => {
+      const next = { ...prev };
+      delete next[qNum];
+      return next;
+    });
+  };
+
+  const toggleMarkForReview = (qNum: number) => {
+    setMarkedForReview((prev) =>
+      prev.includes(qNum) ? prev.filter((n) => n !== qNum) : [...prev, qNum]
+    );
+  };
+
+  // CQ File Upload handler
+  const handleCqFileUpload = async (cqQuestionNumber: number, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+
+    setUploadingCq((prev) => ({ ...prev, [cqQuestionNumber]: true }));
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (file.size > 20 * 1024 * 1024) {
+        alert(`File "${file.name}" exceeds the 20MB limit.`);
+        continue;
+      }
+
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('cqQuestionNumber', cqQuestionNumber.toString());
+
+        const res = await fetch(`/api/student/exams/${examId}/upload-cq`, {
+          method: 'POST',
+          body: formData,
+        });
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Upload failed');
+
+        setCqFiles((prev) => [...prev, data.file]);
+      } catch (err: any) {
+        alert(err.message || `Failed to upload ${file.name}`);
+      }
+    }
+
+    setUploadingCq((prev) => ({ ...prev, [cqQuestionNumber]: false }));
+  };
+
+  // Remove CQ file
+  const handleRemoveCqFile = async (fileId: string) => {
+    try {
+      const res = await fetch(`/api/student/exams/${examId}/cq-file/${fileId}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || 'Failed to delete file');
+      }
+      setCqFiles((prev) => prev.filter((f) => f.id !== fileId));
+    } catch (err: any) {
+      alert(err.message || 'Failed to remove file');
+    }
+  };
+
+  // Submit Exam
+  const handleAutoSubmit = (msg?: string) => {
+    if (isSubmitting) return;
+    if (msg) alert(msg);
+    performSubmit();
+  };
+
+  const performSubmit = async () => {
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(`/api/student/exams/${examId}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Submission failed');
+
+      router.push(`/student/exams/${examId}/result`);
+    } catch (err: any) {
+      alert(err.message || 'Error submitting exam');
+      setIsSubmitting(false);
+      setShowSubmitModal(false);
+    }
+  };
+
+  const scrollToQuestion = (qNum: number) => {
+    setSectionTab('mcq');
+    setMobileTab('answers');
+    const el = document.getElementById(`mcq-card-${qNum}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('ring-2', 'ring-blue-500');
+      setTimeout(() => el.classList.remove('ring-2', 'ring-blue-500'), 1500);
+    }
+  };
+
+  if (authLoading || loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-8 bg-slate-900 text-white">
+        <div className="flex flex-col items-center gap-3">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-500" />
+          <p className="text-sm font-medium">Loading exam hall session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !exam) {
+    return (
+      <div className="max-w-md mx-auto p-8 text-center">
+        <p className="text-red-500 font-semibold">{error || 'Exam unavailable'}</p>
+        <button
+          onClick={() => router.push('/student/exams')}
+          className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold"
+        >
+          Return to My Exams
+        </button>
+      </div>
+    );
+  }
+
+  // Format Timer
+  const formatTimer = (sec: number) => {
+    const hours = Math.floor(sec / 3600);
+    const minutes = Math.floor((sec % 3600) / 60);
+    const seconds = sec % 60;
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    }
+    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  };
+
+  const timerColor =
+    remainingSeconds !== null && remainingSeconds <= 60
+      ? 'text-red-500 animate-pulse font-extrabold'
+      : remainingSeconds !== null && remainingSeconds <= 300
+      ? 'text-amber-500 font-bold'
+      : 'text-emerald-500 font-bold';
+
+  const answeredCount = Object.keys(answers).length;
+  const totalMcq = exam.mcqQuestions.length;
+  const unansweredCount = totalMcq - answeredCount;
+  const markedCount = markedForReview.length;
+
+  return (
+    <div className="flex-1 flex flex-col h-[calc(100vh-4rem)] overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Top Bar: Exam Title, Autosave indicator, Timer, Submit */}
+      <div className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between shrink-0 z-20">
+        <div className="flex items-center gap-3 truncate">
+          <span className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+            {exam.title}
+          </span>
+          <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-mono">
+            <span>•</span>
+            <span
+              className={`inline-block w-2 h-2 rounded-full ${
+                autosaveStatus === 'saving'
+                  ? 'bg-amber-400 animate-ping'
+                  : autosaveStatus === 'saved'
+                  ? 'bg-emerald-400'
+                  : 'bg-red-400'
+              }`}
+            />
+            <span>{autosaveStatus === 'saving' ? 'Saving...' : 'Autosaved'}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          {/* Countdown Timer */}
+          <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <Clock className={`w-4 h-4 ${timerColor}`} />
+            <span className={`font-mono text-sm sm:text-base ${timerColor}`}>
+              {remainingSeconds !== null ? formatTimer(remainingSeconds) : '--:--'}
+            </span>
+          </div>
+
+          {/* Submit Button */}
+          <button
+            onClick={() => setShowSubmitModal(true)}
+            disabled={isSubmitting}
+            className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md shadow-emerald-500/20 transition-all flex items-center gap-1.5"
+          >
+            <CheckCircle className="w-4 h-4" />
+            <span className="hidden sm:inline">Finish &</span> Submit
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Tab Switcher (< 768px) */}
+      <div className="flex md:hidden bg-slate-200 dark:bg-slate-800 p-1 border-b border-slate-300 dark:border-slate-700">
+        <button
+          onClick={() => setMobileTab('paper')}
+          className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+            mobileTab === 'paper'
+              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          Question Paper (প্রশ্নপত্র)
+        </button>
+        <button
+          onClick={() => setMobileTab('answers')}
+          className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+            mobileTab === 'answers'
+              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          Answer Sheet (উত্তরপত্র)
+        </button>
+      </div>
+
+      {/* Split Screen Workspace */}
+      <div className="flex-1 flex overflow-hidden relative">
+        {/* LEFT PANEL: Question Paper Viewer */}
+        <div
+          style={{ width: `${splitPercent}%` }}
+          className={`h-full flex flex-col bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 ${
+            mobileTab === 'answers' ? 'hidden md:flex' : 'flex w-full md:w-auto'
+          }`}
+        >
+          {/* Viewer Toolbar */}
+          <div className="h-10 bg-slate-100 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 px-3 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 shrink-0">
+            <span className="font-semibold flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-blue-500" />
+              {exam.questionPaperName || 'Question Paper'}
+            </span>
+
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setZoomLevel((z) => Math.max(50, z - 15))}
+                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                title="Zoom Out"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono text-[11px] w-10 text-center">{zoomLevel}%</span>
+              <button
+                onClick={() => setZoomLevel((z) => Math.min(200, z + 15))}
+                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                title="Zoom In"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setZoomLevel(100)}
+                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                title="Reset Zoom"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Paper Content Display */}
+          <div className="flex-1 overflow-auto p-4 flex items-start justify-center">
+            {exam.questionPaperType === 'pdf' && exam.questionPaperUrl ? (
+              <div
+                style={{ width: `${zoomLevel}%`, minHeight: '100%' }}
+                className="h-full w-full transition-all"
+              >
+                <iframe
+                  src={`${exam.questionPaperUrl}#toolbar=1&navpanes=0`}
+                  className="w-full h-full min-h-[600px] rounded-lg shadow-sm border border-slate-200 dark:border-slate-800 bg-white"
+                />
+              </div>
+            ) : exam.questionPaperType === 'docx' ? (
+              <div
+                style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }}
+                className="w-full max-w-3xl bg-white dark:bg-slate-900 p-8 rounded-xl shadow-md border border-slate-200 dark:border-slate-800 transition-transform"
+              >
+                {loadingDocx ? (
+                  <div className="p-8 text-center text-sm text-slate-400">
+                    Converting & rendering Word document...
+                  </div>
+                ) : docxHtml ? (
+                  <div
+                    className="docx-rendered-content text-slate-900 dark:text-slate-100"
+                    dangerouslySetInnerHTML={{ __html: docxHtml }}
+                  />
+                ) : (
+                  <div className="text-center p-8 text-slate-500">
+                    Question paper file is ready. You can also{' '}
+                    <a
+                      href={exam.questionPaperUrl}
+                      download
+                      className="text-blue-500 underline"
+                    >
+                      download it here
+                    </a>
+                    .
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-center p-12 text-slate-400">
+                <FileText className="w-12 h-12 mx-auto mb-2 opacity-50" />
+                <p className="text-sm font-medium">No question paper uploaded for this exam.</p>
+                <p className="text-xs mt-1">Please answer the questions in the right panel.</p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* DRAGGABLE RESIZER HANDLE (Desktop only) */}
+        <div
+          onMouseDown={handleMouseDown}
+          className="hidden md:flex w-2.5 bg-slate-200 dark:bg-slate-800 hover:bg-blue-500 dark:hover:bg-blue-600 cursor-col-resize items-center justify-center group shrink-0 transition-colors z-10"
+          title="Drag to resize panels"
+        >
+          <div className="w-1 h-8 rounded-full bg-slate-400 group-hover:bg-white" />
+        </div>
+
+        {/* RIGHT PANEL: Answer Sheet (MCQ & CQ) */}
+        <div
+          className={`flex-1 h-full flex flex-col bg-white dark:bg-slate-900 ${
+            mobileTab === 'paper' ? 'hidden md:flex' : 'flex'
+          }`}
+        >
+          {/* Section Tabs: MCQ Section / CQ Section */}
+          <div className="h-11 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between shrink-0 bg-slate-50 dark:bg-slate-900/50">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setSectionTab('mcq')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  sectionTab === 'mcq'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>MCQ Section</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-black/20 text-[10px]">
+                  {answeredCount}/{totalMcq}
+                </span>
+              </button>
+
+              {exam.cqQuestions.length > 0 && (
+                <button
+                  onClick={() => setSectionTab('cq')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    sectionTab === 'cq'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>CQ Section</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-black/20 text-[10px]">
+                    {cqFiles.length} files
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <span className="text-[11px] text-slate-500 font-mono">
+              MCQ: +{exam.mcqMarks} / -{exam.negativeMarks}
+            </span>
+          </div>
+
+          {/* Section Tab Content */}
+          {sectionTab === 'mcq' ? (
+            <div className="flex-1 flex flex-col overflow-hidden">
+              {/* Question Palette Sticky Top */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
+                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                    Question Palette:
+                  </span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      Answered ({answeredCount})
+                    </span>
+                    <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      Review ({markedCount})
+                    </span>
+                    <span className="flex items-center gap-1 text-slate-400 font-medium">
+                      <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600" />
+                      Unanswered ({unansweredCount})
+                    </span>
+                  </div>
+                </div>
+
+                {/* Question Numbers Grid */}
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
+                  {exam.mcqQuestions.map((q: McqQuestionItem) => {
+                    const isAnswered = !!answers[q.questionNumber];
+                    const isMarked = markedForReview.includes(q.questionNumber);
+
+                    return (
+                      <button
+                        key={q.questionNumber}
+                        onClick={() => scrollToQuestion(q.questionNumber)}
+                        className={`w-7 h-7 rounded-lg text-xs font-bold font-mono transition-all relative flex items-center justify-center ${
+                          isAnswered
+                            ? 'bg-emerald-600 text-white shadow-sm'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
+                        }`}
+                      >
+                        {q.questionNumber}
+                        {isMarked && (
+                          <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-900" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* MCQ Answer Bubbles List */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {exam.mcqQuestions.map((q: McqQuestionItem) => {
+                  const currentAns = answers[q.questionNumber];
+                  const isMarked = markedForReview.includes(q.questionNumber);
+                  const availableOptions = OPTION_LETTERS.slice(0, q.numOptions);
+
+                  return (
+                    <div
+                      key={q.questionNumber}
+                      id={`mcq-card-${q.questionNumber}`}
+                      className={`p-4 rounded-2xl border transition-all ${
+                        currentAns
+                          ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/20 dark:bg-emerald-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-8 h-8 rounded-xl font-bold font-mono text-xs flex items-center justify-center ${
+                              currentAns
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            Q{q.questionNumber}
+                          </span>
+                          <span className="text-xs text-slate-400">
+                            Select one option
+                          </span>
+                        </div>
+
+                        {/* Mark for review & clear button */}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleMarkForReview(q.questionNumber)}
+                            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                              isMarked
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                            {isMarked ? 'Marked' : 'Review'}
+                          </button>
+
+                          {currentAns && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearAnswer(q.questionNumber)}
+                              className="text-xs text-slate-400 hover:text-red-500 transition-colors p-1"
+                              title="Clear answer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Bubbles */}
+                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                        {availableOptions.map((opt) => {
+                          const isSelected = currentAns === opt;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => handleSelectOption(q.questionNumber, opt)}
+                              className={`h-11 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-1.5 ${
+                                isSelected
+                                  ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25 ring-2 ring-blue-400'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              <span className="w-5 h-5 rounded-full border border-current flex items-center justify-center text-xs">
+                                {opt}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* CQ SECTION */
+            <div className="flex-1 overflow-y-auto p-4 space-y-6">
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 text-xs text-indigo-800 dark:text-indigo-300">
+                <span className="font-bold">Creative Questions Instructions:</span> For each question, solve on paper, take clear photos or scans (PDF, PNG, JPG, or Word), and upload them below. You may upload multiple files per question.
+              </div>
+
+              {exam.cqQuestions.map((cq: CqQuestionItem) => {
+                const files = cqFiles.filter(
+                  (f) => f.cqQuestionNumber === cq.questionNumber
+                );
+                const isUploading = uploadingCq[cq.questionNumber];
+
+                return (
+                  <div
+                    key={cq.questionNumber}
+                    className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
+                      <div className="flex items-center gap-2">
+                        <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white font-bold text-xs flex items-center justify-center">
+                          CQ {cq.questionNumber}
+                        </span>
+                        <div>
+                          <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                            {cq.title || `Creative Question ${cq.questionNumber}`}
+                          </h4>
+                          <span className="text-xs text-indigo-600 dark:text-indigo-400 font-mono">
+                            Marks: {cq.marks}
+                          </span>
+                        </div>
+                      </div>
+
+                      <span className="text-xs text-slate-400 font-mono">
+                        {files.length} file(s) attached
+                      </span>
+                    </div>
+
+                    {/* Drag & Drop Upload Zone */}
+                    <label className="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl cursor-pointer hover:border-indigo-500 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-all mb-4">
+                      <div className="flex flex-col items-center justify-center text-center p-2">
+                        <Upload className="w-6 h-6 text-slate-400 mb-1" />
+                        <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Click to upload or drag & drop files
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          PDF, PNG, JPG, Word (.docx) & others (Max 20MB per file)
+                        </p>
+                      </div>
+                      <input
+                        type="file"
+                        multiple
+                        onChange={(e) =>
+                          handleCqFileUpload(cq.questionNumber, e.target.files)
+                        }
+                        disabled={isUploading}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {isUploading && (
+                      <div className="mb-4 p-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 text-xs font-medium flex items-center gap-2 animate-pulse">
+                        <Upload className="w-3.5 h-3.5" />
+                        Uploading your files...
+                      </div>
+                    )}
+
+                    {/* Uploaded Files List */}
+                    {files.length > 0 && (
+                      <div className="space-y-2">
+                        {files.map((file) => (
+                          <div
+                            key={file.id}
+                            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between text-xs"
+                          >
+                            <div className="flex items-center gap-2 truncate">
+                              <FileText className="w-4 h-4 text-indigo-500 shrink-0" />
+                              <span className="font-medium truncate text-slate-800 dark:text-slate-200">
+                                {file.fileName}
+                              </span>
+                              <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                                ({(file.fileSize / 1024).toFixed(0)} KB)
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {file.fileType === 'image' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewImage(file.fileUrl)}
+                                  className="text-blue-500 hover:text-blue-600 font-medium text-xs px-2 py-0.5"
+                                >
+                                  Preview
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveCqFile(file.id)}
+                                className="text-red-500 hover:text-red-600 p-1"
+                                title="Remove file"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Confirmation Modal on Submit */}
+      {showSubmitModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-500" />
+              Confirm Exam Submission
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Are you sure you want to finalize and submit your exam? You cannot make any changes once submitted.
+            </p>
+
+            <div className="my-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-600 dark:text-slate-400">Total MCQs:</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200 font-mono">
+                  {totalMcq}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-emerald-600 dark:text-emerald-400">Answered:</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                  {answeredCount}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Unanswered / Skipped:</span>
+                <span className="font-bold text-slate-500 dark:text-slate-400 font-mono">
+                  {unansweredCount}
+                </span>
+              </div>
+              {markedCount > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-amber-500">Marked for Review:</span>
+                  <span className="font-bold text-amber-500 font-mono">{markedCount}</span>
+                </div>
+              )}
+              {exam.cqQuestions.length > 0 && (
+                <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <span className="text-indigo-600 dark:text-indigo-400">CQ Files Uploaded:</span>
+                  <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">
+                    {cqFiles.length} file(s)
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowSubmitModal(false)}
+                className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium rounded-xl text-xs hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                Cancel / Keep Working
+              </button>
+              <button
+                type="button"
+                onClick={performSubmit}
+                disabled={isSubmitting}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-md shadow-emerald-500/20 transition-all flex items-center gap-1.5"
+              >
+                {isSubmitting ? 'Submitting...' : 'Yes, Submit Exam'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Image Preview Modal */}
+      {previewImage && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="relative max-w-3xl max-h-[90vh]">
+            <button
+              onClick={() => setPreviewImage(null)}
+              className="absolute -top-10 right-0 text-white hover:text-slate-300 p-2"
+            >
+              <X className="w-6 h-6" />
+            </button>
+            <img
+              src={previewImage}
+              alt="Preview"
+              className="max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

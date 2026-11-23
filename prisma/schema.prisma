@@ -1,0 +1,111 @@
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id          String       @id @default(cuid())
+  username    String       @unique
+  name        String
+  password    String
+  role        String       @default("STUDENT") // "ADMIN" or "STUDENT"
+  createdAt   DateTime     @default(now())
+  submissions Submission[]
+}
+
+model Exam {
+  id                  String        @id @default(cuid())
+  title               String
+  description         String?
+  durationMinutes     Int           @default(30)
+  mcqMarks            Float         @default(1.0)
+  negativeMarks       Float         @default(0.25)
+  cqTotalMarks        Float         @default(0.0)
+  questionPaperUrl    String?
+  questionPaperType   String?       // "pdf" or "docx"
+  questionPaperName   String?
+  status              String        @default("DRAFT") // "DRAFT" or "PUBLISHED"
+  optionsPerMcqGlobal Int           @default(4)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  mcqQuestions        McqQuestion[]
+  cqQuestions         CqQuestion[]
+  submissions         Submission[]
+}
+
+model McqQuestion {
+  id             String  @id @default(cuid())
+  examId         String
+  questionNumber Int
+  numOptions     Int     @default(4)
+  correctOption  String  @default("A") // "A", "B", "C", "D", etc.
+  explanation    String?
+  exam           Exam    @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, questionNumber])
+}
+
+model CqQuestion {
+  id             String  @id @default(cuid())
+  examId         String
+  questionNumber Int
+  title          String?
+  marks          Float   @default(10.0)
+  exam           Exam    @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, questionNumber])
+}
+
+model Submission {
+  id                  String             @id @default(cuid())
+  examId              String
+  studentId           String
+  startedAt           DateTime           @default(now())
+  submittedAt         DateTime?
+  status              String             @default("IN_PROGRESS") // "IN_PROGRESS", "SUBMITTED", "GRADED"
+  mcqScore            Float?
+  cqScore             Float?
+  totalScore          Float?
+  mcqCorrect          Int?
+  mcqWrong            Int?
+  mcqSkipped          Int?
+  answersJson         String?            // JSON string: { "1": "A", "2": "C" }
+  markedForReviewJson String?            // JSON string: [1, 3]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  exam                Exam               @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student             User               @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  cqFiles             CqSubmissionFile[]
+  cqEvaluations       CqEvaluation[]
+
+  @@unique([examId, studentId])
+}
+
+model CqSubmissionFile {
+  id               String     @id @default(cuid())
+  submissionId     String
+  cqQuestionNumber Int
+  fileName         String
+  fileUrl          String
+  fileType         String     // mime or extension
+  fileSize         Int
+  uploadedAt       DateTime   @default(now())
+  submission       Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+}
+
+model CqEvaluation {
+  id               String     @id @default(cuid())
+  submissionId     String
+  cqQuestionNumber Int
+  marksAwarded     Float      @default(0.0)
+  maxMarks         Float      @default(10.0)
+  feedback         String?
+  evaluatedAt      DateTime   @default(now())
+  submission       Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, cqQuestionNumber])
+}
