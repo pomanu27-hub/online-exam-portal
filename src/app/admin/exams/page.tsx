@@ -13,8 +13,7 @@ import {
   Trash2,
   CheckCircle2,
   AlertCircle,
-  Eye,
-  FileSpreadsheet,
+  GraduationCap,
 } from 'lucide-react';
 
 interface ExamItem {
@@ -26,7 +25,10 @@ interface ExamItem {
   negativeMarks: number;
   cqTotalMarks: number;
   status: 'DRAFT' | 'PUBLISHED';
-  createdAt: string;
+  startTime: string | null;
+  endTime: string | null;
+  classroom?: { id: string; name: string; subject: string } | null;
+  teacher?: { id: string; name: string; email: string | null } | null;
   _count: {
     mcqQuestions: number;
     cqQuestions: number;
@@ -61,7 +63,7 @@ export default function AdminExamsPage() {
 
   useEffect(() => {
     if (!authLoading) {
-      if (!user || user.role !== 'ADMIN') {
+      if (!user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
         router.push('/login');
         return;
       }
@@ -70,7 +72,7 @@ export default function AdminExamsPage() {
   }, [user, authLoading]);
 
   const handleDelete = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to delete exam "${title}"? This will delete all questions and student submissions.`)) {
+    if (!confirm(`Delete exam "${title}"? All questions and student submissions will be removed.`)) {
       return;
     }
 
@@ -86,7 +88,7 @@ export default function AdminExamsPage() {
     }
   };
 
-  if (authLoading || loading) {
+  if (authLoading || loading || !user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -99,16 +101,16 @@ export default function AdminExamsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-            Exams Management (পরীক্ষা ব্যবস্থাপনা)
+            {user.role === 'ADMIN' ? 'All Platform Examinations' : 'My Examinations'}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Create, edit, publish exams and grade student submissions
+            Create, edit, publish exams inside classrooms and grade student submissions
           </p>
         </div>
 
         <Link
-          href="/admin/exams/create"
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl shadow-md shadow-blue-500/20 transition-all text-sm"
+          href={user.role === 'TEACHER' ? '/teacher/exams/create' : '/admin/exams/create'}
+          className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl shadow-md shadow-blue-500/20 transition-all text-sm self-start sm:self-auto"
         >
           <PlusCircle className="w-4 h-4" />
           Create New Exam
@@ -124,29 +126,18 @@ export default function AdminExamsPage() {
 
       {exams.length === 0 ? (
         <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8">
-          <div className="w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 mx-auto flex items-center justify-center mb-4">
-            <FileText className="w-8 h-8" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            No exams created yet
-          </h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-            Get started by creating your first exam with question paper and answer key.
+          <FileText className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">No exams found</h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Create an examination inside one of your classrooms.
           </p>
-          <Link
-            href="/admin/exams/create"
-            className="inline-flex items-center gap-2 mt-6 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl text-sm transition-all shadow-md shadow-blue-500/20"
-          >
-            <PlusCircle className="w-4 h-4" />
-            Create Exam
-          </Link>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {exams.map((exam) => (
             <div
               key={exam.id}
-              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition-all shadow-sm"
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between shadow-sm"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
@@ -157,14 +148,8 @@ export default function AdminExamsPage() {
                         : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
                     }`}
                   >
-                    {exam.status === 'PUBLISHED' ? (
-                      <>
-                        <CheckCircle2 className="w-3 h-3" />
-                        Published
-                      </>
-                    ) : (
-                      'Draft'
-                    )}
+                    {exam.status === 'PUBLISHED' && <CheckCircle2 className="w-3 h-3" />}
+                    {exam.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                   </span>
 
                   <span className="text-xs text-slate-400 flex items-center gap-1 font-mono">
@@ -173,40 +158,35 @@ export default function AdminExamsPage() {
                   </span>
                 </div>
 
+                {exam.classroom && (
+                  <div className="mb-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    {exam.classroom.name} ({exam.classroom.subject})
+                  </div>
+                )}
+
                 <h3 className="font-bold text-lg text-slate-900 dark:text-white leading-snug">
                   {exam.title}
                 </h3>
-                {exam.description && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
-                    {exam.description}
-                  </p>
+                {exam.teacher && user.role === 'ADMIN' && (
+                  <p className="text-xs text-slate-400 mt-0.5">By {exam.teacher.name}</p>
                 )}
 
                 <div className="grid grid-cols-3 gap-2 mt-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-center text-xs">
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">MCQs</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {exam._count.mcqQuestions}
-                    </span>
+                    <span className="text-slate-400 block">MCQs</span>
+                    <span className="font-bold">{exam._count.mcqQuestions}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">CQs</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {exam._count.cqQuestions}
-                    </span>
+                    <span className="text-slate-400 block">CQs</span>
+                    <span className="font-bold">{exam._count.cqQuestions}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Submissions</span>
+                    <span className="text-slate-400 block">Submissions</span>
                     <span className="font-bold text-blue-600 dark:text-blue-400">
                       {exam._count.submissions}
                     </span>
                   </div>
-                </div>
-
-                <div className="mt-3 text-xs text-slate-500 dark:text-slate-400 flex justify-between">
-                  <span>MCQ Mark: +{exam.mcqMarks}</span>
-                  <span>Negative: -{exam.negativeMarks}</span>
-                  <span>CQ Total: {exam.cqTotalMarks}</span>
                 </div>
               </div>
 
@@ -227,7 +207,6 @@ export default function AdminExamsPage() {
                   >
                     <Edit3 className="w-4 h-4" />
                   </Link>
-
                   <button
                     onClick={() => handleDelete(exam.id, exam.title)}
                     title="Delete Exam"

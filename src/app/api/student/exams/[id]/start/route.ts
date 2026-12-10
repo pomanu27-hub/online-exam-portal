@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { authorizeStudentForClassroomExam } from '@/lib/classroomCode';
+import { finalizeSubmissionOnServer, getExamTiming } from '@/lib/examSession';
 
 export async function POST(
   req: NextRequest,
@@ -13,24 +15,13 @@ export async function POST(
     }
 
     const { id } = await params;
+    const auth = await authorizeStudentForClassroomExam(user.userId, id);
 
-    const exam = await prisma.exam.findUnique({
-      where: { id },
-    });
-
-    if (!exam || exam.status !== 'PUBLISHED') {
-      return NextResponse.json({ error: 'Exam not available' }, { status: 404 });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
-    // Check existing submission
-    const existingSubmission = await prisma.submission.findUnique({
-      where: {
-        examId_studentId: {
-          examId: id,
-          studentId: user.userId,
-        },
-      },
-    });
+    const { exam, submission: existingSubmission } = auth;
 
     if (existingSubmission) {
       if (existingSubmission.status === 'SUBMITTED' || existingSubmission.status === 'GRADED') {
@@ -39,35 +30,81 @@ export async function POST(
           { status: 400 }
         );
       }
-      // Already in progress, calculate remaining time
-      const startedTime = new Date(existingSubmission.startedAt).getTime();
-      const totalAllowedMs = exam.durationMinutes * 60 * 1000;
-      const elapsedMs = Date.now() - startedTime;
-      const remainingSeconds = Math.max(0, Math.floor((totalAllowedMs - elapsedMs) / 1000));
+
+      const timing = getExamTiming(
+        existingSubmission.startedAt,
+        exam.durationMinutes,
+        Date.now(),
+        exam.endTime
+      );
+      if (timing.isHardExpired) {
+        await finalizeSubmissionOnServer(existingSubmission.id);
+        return NextResponse.json(
+          { error: 'Exam time has expired and your attempt has been finalized.' },
+          { status: 400 }
+        );
+      }
 
       return NextResponse.json({
         submission: existingSubmission,
-        remainingSeconds,
+        remainingSeconds: timing.remainingSeconds,
       });
     }
 
-    // Create new submission session
-    const submission = await prisma.submission.create({
-      data: {
-        examId: id,
-        studentId: user.userId,
-        startedAt: new Date(),
-        status: 'IN_PROGRESS',
-        answersJson: JSON.stringify({}),
-        markedForReviewJson: JSON.stringify([]),
-      },
-    });
+    let submission;
+    try {
+      submission = await prisma.submission.create({
+        data: {
+          examId: id,
+          studentId: user.userId,
+          startedAt: new Date(),
+          status: 'IN_PROGRESS',
+          answersJson: JSON.stringify({}),
+          markedForReviewJson: JSON.stringify([]),
+        },
+      });
+    } catch (createErr: any) {
+      if (createErr?.code === 'P2002') {
+        const raced = await prisma.submission.findUnique({
+          where: {
+            examId_studentId: {
+              examId: id,
+              studentId: user.userId,
+            },
+          },
+        });
+        if (raced) {
+          if (raced.status === 'SUBMITTED' || raced.status === 'GRADED') {
+            return NextResponse.json(
+              { error: 'You have already taken and submitted this exam.' },
+              { status: 400 }
+            );
+          }
+          const timing = getExamTiming(
+            raced.startedAt,
+            exam.durationMinutes,
+            Date.now(),
+            exam.endTime
+          );
+          return NextResponse.json({
+            submission: raced,
+            remainingSeconds: timing.remainingSeconds,
+          });
+        }
+      }
+      throw createErr;
+    }
 
-    const remainingSeconds = exam.durationMinutes * 60;
+    const timing = getExamTiming(
+      submission.startedAt,
+      exam.durationMinutes,
+      Date.now(),
+      exam.endTime
+    );
 
     return NextResponse.json({
       submission,
-      remainingSeconds,
+      remainingSeconds: timing.remainingSeconds,
     });
   } catch (error: any) {
     console.error('Start exam error:', error);

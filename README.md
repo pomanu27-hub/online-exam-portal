@@ -6,27 +6,25 @@ A comprehensive, production-ready online examination website built with **Next.j
 
 ## 🌟 Key Features
 
-### 1. Dual Role Authentication
-- **Admin / Teacher**:
-  - Secure credential authentication.
-  - Create, view, edit, and delete exams.
-  - Upload question papers in **PDF** or **Word (.docx)**.
-  - Dynamic `+/-` controls for number of MCQs and Creative Questions (CQ).
-  - Configurable options per MCQ (2 to 6 options: A, B, C, D, E, F), adjustable globally and per question.
-  - Answer-key matrix with optional explanation/solution text box per question (supports English & বাংলা).
-  - Draft or Publish state management (editing after publishing is fully supported).
-  - Submission dashboard with sorting and **Export to CSV**.
-  - CQ grading interface: view uploaded files (in-browser image zoom modal, embedded PDF viewer, Word preview/download), enter marks and teacher feedback.
-- **Student**:
-  - Register new account or sign in.
-  - View available published exams with completion status and scores.
-  - Prevention against taking the same exam multiple times.
+### 1. Three-Role Teacher-Based Classroom System
+- **Platform Admin (`ADMIN`)**:
+  - Full platform overview (`/admin`): manage all user accounts (`/admin/users` — search, filter by role/status, suspend or reactivate teachers and students), browse all classrooms (`/admin/classrooms`), and oversee all examinations (`/admin/exams`).
+- **Teacher (`TEACHER`)**:
+  - Dedicated Teacher Registration (`/register/teacher`) with institution & phone details and independent login.
+  - **Teacher Classrooms Dashboard** (`/teacher/classrooms`): Create unlimited classrooms (e.g., `HSC Physics 2027`, `HSC Mathematics 2027`) with optional cover banner upload, grade, institution, and joining controls.
+  - **Classroom Workspace** (`/teacher/classrooms/[id]`): 5 dedicated tabs — **Stream / Announcements** (post classroom notices), **Students** (approve/reject pending requests, search roster, view student profiles & exam history, remove members), **Examinations** (create/edit/publish/unpublish exams inside the classroom, schedule availability dates, grade CQ answers, export CSV), **Results** (classroom-wide score table), and **Classroom Settings** (enable/disable joining, toggle teacher approval requirement, regenerate joining code, revoke & regenerate invitation link).
+  - Create & Edit Exams (`/teacher/exams/create`): Upload **PDF** or **Word (.docx)** question papers, `+/-` dynamic MCQ & CQ builders, configurable 2–6 options per MCQ, answer keys + bilingual explanations, Draft/Publish & post-publish edits.
+- **Student (`STUDENT`)**:
+  - Register (`/register`) or sign in (`/login`).
+  - **Student Dashboard** (`/student/exams`): **Join Classroom** by joining code (e.g. `PHY-2027`) or invitation URL (`/join/[codeOrToken]`), browse **My Classrooms**, **Available Examinations**, **Upcoming Examinations**, and **Completed Examinations & Results**.
+  - Join multiple classrooms across different teachers with a single student account; duplicate memberships are prevented and unauthorized cross-classroom exam URLs are blocked server-side.
+  - **Dedicated Classroom View** (`/student/classrooms/[id]`): Read teacher announcements and access classroom examinations & results.
 
 ### 2. Authentic Split-Screen Exam Taking
 - **Left Panel (Question Paper)**:
-  - Renders uploaded **PDF** (via embedded browser viewer) or **Word .docx** (via Mammoth conversion to HTML).
+  - Renders uploaded **PDF** (via `pdf.js` canvas viewer with fallback to embedded viewer) or **Word .docx** (via Mammoth conversion to HTML).
   - Zoom controls: Zoom In (`+`), Zoom Out (`-`), and Reset (`100%`).
-  - Seamless scrolling and reading.
+  - Page navigation (`Previous` / `Next` / jump to page) and smooth scrolling.
 - **Right Panel (Answer Sheet & CQ Uploads)**:
   - **Draggable Resizer**: adjust split ratio smoothly between question paper and answer sheet.
   - **Responsive Mobile Switcher**: tabbed toggle between Question Paper and Answer Sheet on mobile devices.
@@ -65,45 +63,122 @@ A comprehensive, production-ready online examination website built with **Next.j
 
 ---
 
-## 🚀 Quick Start Guide
+## 🚀 Free Cloud Deployment Guide (Vercel + Supabase + GitHub)
 
-### Prerequisites
-- Node.js (v18+ recommended, tested on Node v20/v24)
-- npm
+### Target Stack & Private Storage Architecture
+- **Hosting**: Vercel (Next.js App Router Serverless Functions via `vercel.json`)
+- **Database**: Supabase PostgreSQL (`prisma/schema.prisma` configured with `DATABASE_URL` pooled & `DIRECT_URL` direct connection)
+- **File Storage**: Supabase Storage with **private buckets** (`exam-papers` and `cq-submissions`)
+  - Question papers, classroom banners, and student CQ uploads are never public.
+  - Files up to **20 MB** upload directly to private buckets using server-issued **signed upload URLs** (avoiding Vercel's 4.5 MB API body limit).
+  - Viewing or downloading files uses **time-limited signed URLs** generated only after server-side classroom, teacher ownership, or exam authorization passes.
 
-### 1. Install Dependencies
+---
+
+### Step 1: Create Supabase Project & Private Buckets
+1. Create a free project at [supabase.com](https://supabase.com).
+2. In **Project Settings -> Database -> Connection string**, copy:
+   - **Transaction pooler (`:6543`, `?pgbouncer=true`)** -> `DATABASE_URL`
+   - **Session / Direct connection (`:5432`)** -> `DIRECT_URL`
+3. In **Project Settings -> API**, copy:
+   - **Project URL** -> `SUPABASE_URL`
+   - **service_role secret** -> `SUPABASE_SERVICE_ROLE_KEY` (**never** prefix with `NEXT_PUBLIC_`)
+4. In **Storage**, create two **private** buckets (`Public bucket` OFF):
+   - `exam-papers`
+   - `cq-submissions`
+   *(The app/seed/migration script also initializes them automatically as `public: false` if missing.)*
+
+---
+
+### Step 2: Configure Environment Variables & Push Schema
+Copy `.env.example` to `.env` locally (do **not** commit `.env` to GitHub):
+
+```bash
+cp .env.example .env
+```
+
+Fill in `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET` (at least 32 chars, e.g. `openssl rand -base64 32`), `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, then install dependencies and push the Prisma PostgreSQL schema:
+
 ```bash
 npm install
+npx prisma db push
 ```
 
-### 2. Initialize Database & Seed Demo Data
+### Step 3: Migrate Existing SQLite Data OR Seed Demo Data
+- **If migrating existing local SQLite data (`prisma/dev.db` / `prisma/sqlite-backup.json`) without data loss**:
+  ```bash
+  npm run migrate:data
+  ```
+  This script upserts all existing users, classrooms, memberships, announcements, exams, MCQs, CQs, submissions, files, and evaluations into PostgreSQL in foreign-key order and uploads any local `public/uploads/` files into private Supabase buckets.
+- **If starting fresh with demo data**:
+  ```bash
+  npm run seed
+  ```
+
+---
+
+### Step 4: Deploy to Vercel from GitHub
+1. Push the repository to GitHub (`.env*`, `prisma/dev.db*`, `prisma/sqlite-backup.json`, and `public/uploads/` are excluded in `.gitignore`).
+2. Import the GitHub repository in [vercel.com](https://vercel.com).
+3. In Vercel **Project Settings -> Environment Variables**, add:
+   - `DATABASE_URL`
+   - `DIRECT_URL`
+   - `JWT_SECRET`
+   - `SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+   - `SUPABASE_PAPERS_BUCKET` (`exam-papers`)
+   - `SUPABASE_SUBMISSIONS_BUCKET` (`cq-submissions`)
+4. Vercel reads `vercel.json` automatically (`buildCommand: "prisma generate && next build"`, `maxDuration: 30`s, security headers). Deploy!
+
+---
+
+### Option B: Deploy to Render (Free Node.js Web Service via `render.yaml`)
+1. Push your repository to GitHub (first run `git rm --cached prisma/dev.db` so the old local SQLite binary is excluded from GitHub).
+2. In the [Render Dashboard](https://dashboard.render.com), choose **New -> Blueprint** (or **New -> Web Service**) and connect your GitHub repository.
+3. Render reads `render.yaml`:
+   - **Build Command**: `npm install --include=dev && npm run build`
+   - **Start Command**: `npx prisma db push --skip-generate && npm run start`
+   - **Health Check Path**: `/api/health`
+   - **Free Plan PostgreSQL**: provisioned automatically (`online-exam-db`), or override `DATABASE_URL` / `DIRECT_URL` with your Supabase PostgreSQL URLs to avoid Render's 30-day free-tier database expiry.
+4. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment Variables so uploaded question papers, covers, and CQ submissions persist across free-tier spin-downs in private Supabase buckets.
+5. After deploy succeeds, run `npm run migrate:data` (from local with production `DATABASE_URL` & Supabase vars) or `npm run seed` via Render Shell to load demo/existing data.
+
+---
+
+## 💻 Local Development
+
 ```bash
+npm install
+npx prisma generate
+# Ensure .env points to your PostgreSQL (Supabase) database
 npx prisma db push
 npm run seed
-```
-
-### 3. Start the Development Server
-```bash
 npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000) in your web browser.
 
 ---
 
-## 🔑 Default Credentials
+## 🔑 Default Credentials & Demo Classrooms
 
-| Role | Username | Password | Notes |
+| Role | Username / Email | Password | Notes |
 | :--- | :--- | :--- | :--- |
-| **Admin (Teacher)** | `admin` | `admin123` | Full administrative & grading access |
-| **Student** | `student` | `student123` | Pre-registered demo student |
+| **Platform Admin** | `admin` | `admin123` | Manage users (suspend/activate), classrooms & platform exams |
+| **Teacher** | `teacher@examportal.local` (or `teacher`) | `teacher123` | Owns demo classrooms (`HSC Physics 2027`, `HSC Mathematics 2027`) & demo exam |
+| **Student** | `student` | `student123` | Pre-enrolled in `HSC Physics 2027` (`PHY-2027`); can also join `MAT-2027` |
 
-> One-click demo login buttons are also provided on the sign-in page for instant testing.
+> Demo Classroom Join Codes: `PHY-2027` (HSC Physics 2027) and `MAT-2027` (HSC Mathematics 2027).  
+> One-click demo login buttons for Platform Admin, Teacher, and Student are also provided on `/login`.
 
 ---
 
-## 🧪 Running Unit Tests
+## 🧪 Running Automated Tests
 
-Unit tests verify the MCQ scoring function according to the negative marking formula:
-```bash
-npm test
-```
+- **Offline Unit & Storage Security Tests** (no DB required):
+  ```bash
+  npm run test:unit
+  ```
+- **Full Test Suite (including PostgreSQL API & Classroom integration tests)** (requires `DATABASE_URL` pointing to PostgreSQL):
+  ```bash
+  npm test
+  ```

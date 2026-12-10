@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { authorizeStudentForClassroomExam } from '@/lib/classroomCode';
+import { finalizeSubmissionOnServer, getExamTiming } from '@/lib/examSession';
+import { createSignedReadUrl } from '@/lib/storage';
 
 export async function GET(
   req: NextRequest,
@@ -14,12 +17,23 @@ export async function GET(
 
     const { id } = await params;
 
+    const auth = await authorizeStudentForClassroomExam(user.userId, id, {
+      allowCompletedForResult: true,
+    });
+
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
     const exam = await prisma.exam.findUnique({
       where: { id },
       select: {
         id: true,
         title: true,
         description: true,
+        classroomId: true,
+        startTime: true,
+        endTime: true,
         durationMinutes: true,
         mcqMarks: true,
         negativeMarks: true,
@@ -29,8 +43,9 @@ export async function GET(
         questionPaperName: true,
         status: true,
         optionsPerMcqGlobal: true,
-        // Crucial: Only return questionNumber and numOptions to student during exam!
-        // Do NOT expose correctOption or explanation!
+        classroom: {
+          select: { id: true, name: true, subject: true },
+        },
         mcqQuestions: {
           select: {
             questionNumber: true,
@@ -49,44 +64,73 @@ export async function GET(
       },
     });
 
-    if (!exam || exam.status !== 'PUBLISHED') {
-      return NextResponse.json({ error: 'Exam not found or not published' }, { status: 404 });
+    if (!exam) {
+      return NextResponse.json({ error: 'Exam not found' }, { status: 404 });
     }
 
-    // Check student's submission status
-    const submission = await prisma.submission.findUnique({
-      where: {
-        examId_studentId: {
-          examId: id,
-          studentId: user.userId,
-        },
-      },
-      include: {
-        cqFiles: {
-          select: {
-            id: true,
-            cqQuestionNumber: true,
-            fileName: true,
-            fileUrl: true,
-            fileType: true,
-            fileSize: true,
-            uploadedAt: true,
+    let submission = auth.submission
+      ? await prisma.submission.findUnique({
+          where: { id: auth.submission.id },
+          include: {
+            cqFiles: {
+              select: {
+                id: true,
+                cqQuestionNumber: true,
+                fileName: true,
+                fileUrl: true,
+                fileType: true,
+                fileSize: true,
+                uploadedAt: true,
+              },
+              orderBy: { uploadedAt: 'asc' },
+            },
           },
-          orderBy: { uploadedAt: 'asc' },
-        },
-      },
-    });
+        })
+      : null;
 
-    let remainingSeconds = null;
+    let remainingSeconds: number | null = null;
     if (submission && submission.status === 'IN_PROGRESS') {
-      const startedTime = new Date(submission.startedAt).getTime();
-      const totalAllowedMs = exam.durationMinutes * 60 * 1000;
-      const elapsedMs = Date.now() - startedTime;
-      remainingSeconds = Math.max(0, Math.floor((totalAllowedMs - elapsedMs) / 1000));
+      const timing = getExamTiming(
+        submission.startedAt,
+        exam.durationMinutes,
+        Date.now(),
+        exam.endTime
+      );
+      remainingSeconds = timing.remainingSeconds;
+
+      if (timing.isHardExpired) {
+        const finalized = await finalizeSubmissionOnServer(submission.id);
+        submission = {
+          ...submission,
+          status: finalized.submission.status,
+          submittedAt: finalized.submission.submittedAt,
+          mcqScore: finalized.submission.mcqScore,
+          cqScore: finalized.submission.cqScore,
+          totalScore: finalized.submission.totalScore,
+        };
+        remainingSeconds = 0;
+      }
     }
+
+    const paperTtl = Math.max(900, exam.durationMinutes * 60 + 600);
+    const signedPaperUrl = exam.questionPaperUrl
+      ? await createSignedReadUrl(exam.questionPaperUrl, paperTtl)
+      : null;
+
+    const signedCqFiles = submission
+      ? await Promise.all(
+          submission.cqFiles.map(async (f) => ({
+            ...f,
+            fileUrl: (await createSignedReadUrl(f.fileUrl, 900)) || f.fileUrl,
+          }))
+        )
+      : [];
 
     return NextResponse.json({
-      exam,
+      exam: {
+        ...exam,
+        questionPaperUrl: signedPaperUrl || exam.questionPaperUrl,
+      },
       submission: submission
         ? {
             id: submission.id,
@@ -100,7 +144,7 @@ export async function GET(
             markedForReview: submission.markedForReviewJson
               ? JSON.parse(submission.markedForReviewJson)
               : [],
-            cqFiles: submission.cqFiles,
+            cqFiles: signedCqFiles,
             remainingSeconds,
           }
         : null,

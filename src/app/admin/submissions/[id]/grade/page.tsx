@@ -95,7 +95,7 @@ export default function GradeSubmissionPage() {
 
   useEffect(() => {
     if (!authLoading) {
-      if (!user || user.role !== 'ADMIN') {
+      if (!user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
         router.push('/login');
         return;
       }
@@ -162,7 +162,9 @@ export default function GradeSubmissionPage() {
     if (ext === 'docx') {
       setLoadingDocx(true);
       try {
-        const res = await fetch(`/api/docx-preview?url=${encodeURIComponent(file.fileUrl)}`);
+        const res = await fetch(
+          `/api/docx-preview?submissionId=${encodeURIComponent(submission.id)}&fileId=${encodeURIComponent(file.id)}`
+        );
         const data = await res.json();
         if (data.html) {
           setDocxHtml(data.html);
@@ -175,7 +177,7 @@ export default function GradeSubmissionPage() {
     }
   };
 
-  if (authLoading || loading) {
+  if (authLoading || loading || !user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -201,7 +203,11 @@ export default function GradeSubmissionPage() {
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
       {/* Back button */}
       <Link
-        href={`/admin/exams/${submission.examId}/submissions`}
+        href={
+          user.role === 'TEACHER'
+            ? `/teacher/exams/${submission.examId}/submissions`
+            : `/admin/exams/${submission.examId}/submissions`
+        }
         className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mb-4 transition-colors"
       >
         <ArrowLeft className="w-3.5 h-3.5" />

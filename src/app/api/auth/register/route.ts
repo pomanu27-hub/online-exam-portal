@@ -1,27 +1,49 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { comparePassword, hashPassword, setAuthCookie, signToken } from '@/lib/auth';
+import { hashPassword, setAuthCookie, signToken } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
   try {
-    const { username, password, name } = await req.json();
+    const body = await req.json();
+    const name = (body.name || '').trim();
+    const rawUsername = (body.username || '').trim().toLowerCase();
+    const rawEmail = (body.email || '').trim().toLowerCase();
+    const password = body.password || '';
 
-    if (!username || !password || !name) {
+    const cleanUsername =
+      rawUsername ||
+      (rawEmail
+        ? rawEmail.split('@')[0].replace(/[^a-z0-9_.-]/g, '') +
+          '_' +
+          Math.random().toString(36).slice(2, 6)
+        : '');
+
+    if (!cleanUsername || !password || !name) {
       return NextResponse.json(
-        { error: 'Username, password and name are required' },
+        { error: 'Name, username/email, and password are required' },
         { status: 400 }
       );
     }
 
-    const cleanUsername = username.trim().toLowerCase();
+    if (password.length < 6) {
+      return NextResponse.json(
+        { error: 'Password must be at least 6 characters long' },
+        { status: 400 }
+      );
+    }
 
-    const existingUser = await prisma.user.findUnique({
-      where: { username: cleanUsername },
+    const existingUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { username: cleanUsername },
+          ...(rawEmail ? [{ email: rawEmail }] : []),
+        ],
+      },
     });
 
     if (existingUser) {
       return NextResponse.json(
-        { error: 'Username already taken. Please choose another.' },
+        { error: 'Username or email is already registered. Please choose another.' },
         { status: 409 }
       );
     }
@@ -30,15 +52,18 @@ export async function POST(req: NextRequest) {
     const user = await prisma.user.create({
       data: {
         username: cleanUsername,
-        name: name.trim(),
+        email: rawEmail || null,
+        name,
         password: hashedPassword,
         role: 'STUDENT',
+        status: 'ACTIVE',
       },
     });
 
     const token = signToken({
       userId: user.id,
       username: user.username,
+      email: user.email,
       name: user.name,
       role: 'STUDENT',
     });
@@ -48,8 +73,10 @@ export async function POST(req: NextRequest) {
       user: {
         id: user.id,
         username: user.username,
+        email: user.email,
         name: user.name,
         role: user.role,
+        status: user.status,
       },
     });
 

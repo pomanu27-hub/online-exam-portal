@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import fs from 'fs';
-import path from 'path';
+import { getExamTiming, finalizeSubmissionOnServer } from '@/lib/examSession';
+import { deleteFromPrivateStorage } from '@/lib/storage';
 
 export async function DELETE(
   req: NextRequest,
@@ -19,7 +19,11 @@ export async function DELETE(
     const fileRecord = await prisma.cqSubmissionFile.findUnique({
       where: { id: fileId },
       include: {
-        submission: true,
+        submission: {
+          include: {
+            exam: { select: { durationMinutes: true, endTime: true } },
+          },
+        },
       },
     });
 
@@ -38,20 +42,22 @@ export async function DELETE(
       return NextResponse.json({ error: 'Cannot remove files after submission' }, { status: 400 });
     }
 
-    // Delete record from DB
+    const timing = getExamTiming(
+      fileRecord.submission.startedAt,
+      fileRecord.submission.exam.durationMinutes,
+      Date.now(),
+      fileRecord.submission.exam.endTime
+    );
+    if (timing.isHardExpired) {
+      await finalizeSubmissionOnServer(fileRecord.submission.id);
+      return NextResponse.json({ error: 'Exam time has expired' }, { status: 403 });
+    }
+
     await prisma.cqSubmissionFile.delete({
       where: { id: fileId },
     });
 
-    // Optionally delete from disk
-    try {
-      const filePath = path.join(process.cwd(), 'public', fileRecord.fileUrl.replace(/^\//, ''));
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-    } catch (fsErr) {
-      console.warn('Could not delete file from disk:', fsErr);
-    }
+    await deleteFromPrivateStorage(fileRecord.fileUrl);
 
     return NextResponse.json({ success: true, message: 'File removed successfully' });
   } catch (error: any) {

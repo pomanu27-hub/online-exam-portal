@@ -4,20 +4,25 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "postinstall": "prisma generate",
+    "test:unit": "vitest run src/lib/scoring.test.ts src/lib/examSession.test.ts src/lib/storage.test.ts",
+    "migrate:data": "tsx prisma/migrate-sqlite-to-postgres.ts",
+    "postinstall": "prisma generate && node -e \"try{require('fs').copyFileSync('node_modules/pdfjs-dist/build/pdf.worker.min.mjs','public/pdf.worker.min.mjs')}catch{}\"",
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",
+    "@supabase/supabase-js": "^2.120.0",
     "bcryptjs": "^2.4.3",
     "jsonwebtoken": "^9.0.2",
+    "localtunnel": "^2.0.2",
     "lucide-react": "^1.16.0",
     "mammoth": "^1.9.0",
     "next": "15.2.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

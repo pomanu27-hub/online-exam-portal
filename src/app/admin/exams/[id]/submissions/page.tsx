@@ -74,7 +74,7 @@ export default function AdminSubmissionsPage() {
 
   useEffect(() => {
     if (!authLoading) {
-      if (!user || user.role !== 'ADMIN') {
+      if (!user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
         router.push('/login');
         return;
       }
@@ -113,7 +113,7 @@ export default function AdminSubmissionsPage() {
       return sortOrder === 'desc' ? -comparison : comparison;
     });
 
-  if (authLoading || loading) {
+  if (authLoading || loading || !user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -126,11 +126,17 @@ export default function AdminSubmissionsPage() {
       {/* Header */}
       <div className="mb-6">
         <Link
-          href="/admin/exams"
+          href={
+            user.role === 'TEACHER'
+              ? exam?.classroomId
+                ? `/teacher/classrooms/${exam.classroomId}`
+                : '/teacher/exams'
+              : '/admin/exams'
+          }
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mb-3 transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Exams
+          {user.role === 'TEACHER' ? 'Back to Classroom' : 'Back to Exams'}
         </Link>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -303,7 +309,11 @@ export default function AdminSubmissionsPage() {
 
                     <td className="px-6 py-4 text-right">
                       <Link
-                        href={`/admin/submissions/${sub.id}/grade`}
+                        href={
+                          user.role === 'TEACHER'
+                            ? `/teacher/submissions/${sub.id}/grade`
+                            : `/admin/submissions/${sub.id}/grade`
+                        }
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-600 dark:text-blue-400 text-xs font-semibold transition-colors"
                       >
                         <Award className="w-3.5 h-3.5" />

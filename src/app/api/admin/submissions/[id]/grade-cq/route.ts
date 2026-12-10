@@ -8,8 +8,8 @@ export async function POST(
 ) {
   try {
     const user = await getCurrentUser(req);
-    if (!user || user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Unauthorized: Admin access required' }, { status: 403 });
+    if (!user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
+      return NextResponse.json({ error: 'Unauthorized: Teacher or Admin access required' }, { status: 403 });
     }
 
     const { id } = await params;
@@ -31,13 +31,24 @@ export async function POST(
       where: { id },
       include: {
         exam: {
-          include: { cqQuestions: true },
+          include: {
+            classroom: { select: { teacherId: true } },
+            cqQuestions: true,
+          },
         },
       },
     });
 
     if (!submission) {
       return NextResponse.json({ error: 'Submission not found' }, { status: 404 });
+    }
+
+    if (
+      user.role !== 'ADMIN' &&
+      submission.exam.teacherId !== user.userId &&
+      submission.exam.classroom?.teacherId !== user.userId
+    ) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     let totalCqScore = 0;

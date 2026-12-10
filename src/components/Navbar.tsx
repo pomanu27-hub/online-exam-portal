@@ -5,24 +5,74 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from './AuthContext';
 import { useTheme } from './ThemeProvider';
-import { Sun, Moon, LogOut, BookOpen, User, PlusCircle, FileText, CheckCircle } from 'lucide-react';
+import {
+  Sun,
+  Moon,
+  LogOut,
+  BookOpen,
+  PlusCircle,
+  Users,
+  FileText,
+  GraduationCap,
+  ShieldCheck,
+  LayoutDashboard,
+} from 'lucide-react';
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const pathname = usePathname();
 
-  // Hide navbar on exam taking screen for distraction-free split screen experience
   if (pathname?.includes('/take')) {
     return null;
   }
 
+  const adminLinks = [
+    { href: '/admin', label: 'Platform Console', icon: ShieldCheck },
+    { href: '/admin/users', label: 'Users', icon: Users },
+    { href: '/admin/classrooms', label: 'Classrooms', icon: GraduationCap },
+    { href: '/admin/exams', label: 'All Exams', icon: FileText },
+  ];
+
+  const teacherLinks = [
+    { href: '/teacher/classrooms', label: 'My Classrooms', icon: GraduationCap },
+    { href: '/teacher/exams', label: 'My Exams', icon: FileText },
+    { href: '/teacher/exams/create', label: 'Create Exam', icon: PlusCircle },
+  ];
+
+  const studentLinks = [
+    { href: '/student/exams', label: 'My Classrooms & Exams', icon: LayoutDashboard },
+  ];
+
+  const navLinks =
+    user?.role === 'ADMIN'
+      ? adminLinks
+      : user?.role === 'TEACHER'
+      ? teacherLinks
+      : user?.role === 'STUDENT'
+      ? studentLinks
+      : [];
+
+  const isActive = (href: string) => {
+    if (href === '/admin') return pathname === '/admin';
+    if (href === '/teacher/classrooms') {
+      return pathname === '/teacher/classrooms' || pathname?.startsWith('/teacher/classrooms/');
+    }
+    if (href === '/teacher/exams') {
+      return (
+        pathname === '/teacher/exams' ||
+        (pathname?.startsWith('/teacher/exams/') && pathname !== '/teacher/exams/create')
+      );
+    }
+    return pathname === href || pathname?.startsWith(href + '/');
+  };
+
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Brand / Logo */}
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2.5 group">
+        <div className="flex items-center gap-5 min-w-0">
+          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
             <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
               <BookOpen className="w-5 h-5" />
             </div>
@@ -38,52 +88,30 @@ export default function Navbar() {
 
           {/* Navigation links */}
           {user && (
-            <nav className="hidden md:flex items-center gap-1 text-sm font-medium">
-              {user.role === 'ADMIN' ? (
-                <>
+            <nav className="hidden lg:flex items-center gap-1 text-sm font-medium">
+              {navLinks.map((item) => {
+                const Icon = item.icon;
+                return (
                   <Link
-                    href="/admin/exams"
-                    className={`px-3 py-1.5 rounded-lg transition-colors ${
-                      pathname === '/admin/exams'
-                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
+                    key={item.href}
+                    href={item.href}
+                    className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      isActive(item.href)
+                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400 font-semibold'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
-                    Exams Dashboard
+                    <Icon className="w-4 h-4" />
+                    {item.label}
                   </Link>
-                  <Link
-                    href="/admin/exams/create"
-                    className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors ${
-                      pathname === '/admin/exams/create'
-                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                    }`}
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    Create Exam
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <Link
-                    href="/student/exams"
-                    className={`px-3 py-1.5 rounded-lg transition-colors ${
-                      pathname === '/student/exams'
-                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                    }`}
-                  >
-                    My Exams (আমার পরীক্ষা)
-                  </Link>
-                </>
-              )}
+                );
+              })}
             </nav>
           )}
         </div>
 
         {/* Right side: User info, Dark Mode, Logout */}
-        <div className="flex items-center gap-3">
-          {/* Dark Mode Toggle */}
+        <div className="flex items-center gap-3 shrink-0">
           <button
             onClick={toggleTheme}
             aria-label="Toggle dark mode"
@@ -103,7 +131,11 @@ export default function Navbar() {
                   {user.name}
                 </span>
                 <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono">
-                  {user.role === 'ADMIN' ? 'Teacher / Admin' : 'Student'}
+                  {user.role === 'ADMIN'
+                    ? 'Platform Admin'
+                    : user.role === 'TEACHER'
+                    ? 'Teacher'
+                    : 'Student'}
                 </span>
               </div>
               <button
@@ -133,6 +165,29 @@ export default function Navbar() {
           )}
         </div>
       </div>
+
+      {/* Mobile Navigation */}
+      {user && (
+        <div className="lg:hidden border-t border-slate-100 dark:border-slate-800 px-4 py-2 flex items-center gap-2 overflow-x-auto text-xs font-medium">
+          {navLinks.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`px-3 py-1.5 rounded-lg flex items-center gap-1 whitespace-nowrap ${
+                  isActive(item.href)
+                    ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </header>
   );
 }

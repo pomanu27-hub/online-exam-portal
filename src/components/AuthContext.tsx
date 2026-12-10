@@ -5,8 +5,12 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 export interface User {
   id: string;
   username: string;
+  email?: string | null;
   name: string;
-  role: 'ADMIN' | 'STUDENT';
+  role: 'ADMIN' | 'TEACHER' | 'STUDENT';
+  status?: string;
+  institution?: string | null;
+  phone?: string | null;
 }
 
 interface AuthContextType {

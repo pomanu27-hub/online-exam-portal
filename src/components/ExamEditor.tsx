@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Plus,
@@ -10,11 +10,12 @@ import {
   Trash2,
   Save,
   CheckCircle,
-  HelpCircle,
   AlertCircle,
   Clock,
-  Check,
+  GraduationCap,
+  Calendar,
 } from 'lucide-react';
+import Link from 'next/link';
 
 export interface McqQuestionInput {
   questionNumber: number;
@@ -33,6 +34,9 @@ export interface ExamFormData {
   id?: string;
   title: string;
   description: string;
+  classroomId?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
   durationMinutes: number;
   mcqMarks: number;
   negativeMarks: number;
@@ -46,29 +50,88 @@ export interface ExamFormData {
   cqQuestions: CqQuestionInput[];
 }
 
+function toDatetimeLocal(dateInput?: string | Date | null) {
+  if (!dateInput) return '';
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 export default function ExamEditor({
   initialData,
   mode = 'create',
+  defaultClassroomId,
+  redirectTo,
 }: {
   initialData?: ExamFormData;
   mode?: 'create' | 'edit';
+  defaultClassroomId?: string;
+  redirectTo?: string;
 }) {
   const router = useRouter();
 
   const [title, setTitle] = useState(initialData?.title || '');
   const [description, setDescription] = useState(initialData?.description || '');
   const [durationMinutes, setDurationMinutes] = useState(initialData?.durationMinutes || 30);
-  const [mcqMarks, setMcqMarks] = useState(initialData?.mcqMarks || 1.0);
-  const [negativeMarks, setNegativeMarks] = useState(initialData?.negativeMarks ?? 0.25);
+  const [mcqMarks, setMcqMarks] = useState<string>(
+    initialData?.mcqMarks !== undefined ? String(initialData.mcqMarks) : '1'
+  );
+  const [negativeMarks, setNegativeMarks] = useState<string>(
+    initialData?.negativeMarks !== undefined ? String(initialData.negativeMarks) : '0.25'
+  );
+  const [cqTotalMarksOverride, setCqTotalMarksOverride] = useState<string | null>(
+    initialData?.cqTotalMarks !== undefined ? String(initialData.cqTotalMarks) : null
+  );
   const [optionsPerMcqGlobal, setOptionsPerMcqGlobal] = useState(
     initialData?.optionsPerMcqGlobal || 4
   );
+  const [isDraggingPaper, setIsDraggingPaper] = useState(false);
+
+  // Classroom Assignment & Availability Schedule
+  const [classrooms, setClassrooms] = useState<
+    Array<{ id: string; name: string; subject: string; joinCode: string; status: string }>
+  >([]);
+  const [classroomId, setClassroomId] = useState<string>(
+    defaultClassroomId || initialData?.classroomId || ''
+  );
+  const [loadingClassrooms, setLoadingClassrooms] = useState(true);
+  const [startTime, setStartTime] = useState<string>(toDatetimeLocal(initialData?.startTime));
+  const [endTime, setEndTime] = useState<string>(toDatetimeLocal(initialData?.endTime));
+
+  useEffect(() => {
+    async function loadClassrooms() {
+      try {
+        const res = await fetch('/api/teacher/classrooms');
+        if (res.ok) {
+          const data = await res.json();
+          const list = (data.classrooms || []).filter((c: any) => c.status !== 'ARCHIVED' || c.id === initialData?.classroomId);
+          setClassrooms(list);
+          if (!classroomId && list.length > 0) {
+            setClassroomId(list[0].id);
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load classrooms:', e);
+      } finally {
+        setLoadingClassrooms(false);
+      }
+    }
+    loadClassrooms();
+  }, []);
 
   // Question paper file
   const [questionPaperUrl, setQuestionPaperUrl] = useState<string | null>(
     initialData?.questionPaperUrl || null
+  );
+  const [paperPreviewUrl, setPaperPreviewUrl] = useState<string | null>(
+    initialData?.questionPaperUrl && !initialData.questionPaperUrl.startsWith('storage://')
+      ? initialData.questionPaperUrl
+      : null
   );
   const [questionPaperType, setQuestionPaperType] = useState<string | null>(
     initialData?.questionPaperType || null
@@ -105,11 +168,8 @@ export default function ExamEditor({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Handle Paper File Upload
-  const handlePaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  // Handle Paper File Upload (Signed direct-to-Supabase upload up to 20 MB, with FormData fallback)
+  const uploadPaperFile = async (file: File) => {
     if (file.size > 20 * 1024 * 1024) {
       setUploadError('File size exceeds maximum allowed size of 20 MB');
       return;
@@ -125,6 +185,57 @@ export default function ExamEditor({
     setUploadError('');
 
     try {
+      const signRes = await fetch('/api/admin/upload-paper', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sign',
+          fileName: file.name,
+          fileSize: file.size,
+        }),
+      });
+
+      if (signRes.ok) {
+        const signData = await signRes.json();
+        const putRes = await fetch(signData.uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type':
+              ext === 'docx'
+                ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                : 'application/pdf',
+          },
+          body: file,
+        });
+        if (!putRes.ok) {
+          throw new Error('Failed to upload file to private cloud storage');
+        }
+
+        const confirmRes = await fetch('/api/admin/upload-paper', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'confirm',
+            storageRef: signData.storageRef,
+            originalName: file.name,
+          }),
+        });
+        const confirmData = await confirmRes.json();
+        if (!confirmRes.ok) throw new Error(confirmData.error || 'Upload verification failed');
+
+        setQuestionPaperUrl(confirmData.url);
+        setPaperPreviewUrl(confirmData.previewUrl || null);
+        setQuestionPaperType(confirmData.type);
+        setQuestionPaperName(confirmData.originalName);
+        return;
+      }
+
+      if (signRes.status !== 500) {
+        const errJson = await signRes.json().catch(() => ({}));
+        throw new Error(errJson.error || 'Upload failed');
+      }
+
+      // Fallback for local multipart if Supabase Storage is not configured
       const formData = new FormData();
       formData.append('file', file);
 
@@ -137,6 +248,7 @@ export default function ExamEditor({
       if (!res.ok) throw new Error(data.error || 'Upload failed');
 
       setQuestionPaperUrl(data.url);
+      setPaperPreviewUrl(data.previewUrl || null);
       setQuestionPaperType(data.type);
       setQuestionPaperName(data.originalName);
     } catch (err: any) {
@@ -144,6 +256,12 @@ export default function ExamEditor({
     } finally {
       setUploadingPaper(false);
     }
+  };
+
+  const handlePaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadPaperFile(file);
   };
 
   // MCQ Controls (+ / -)
@@ -199,6 +317,7 @@ export default function ExamEditor({
 
   // CQ Controls (+ / -)
   const setCqCount = (count: number) => {
+    setCqTotalMarksOverride(null);
     const target = Math.max(0, count);
     if (target === cqQuestions.length) return;
 
@@ -218,6 +337,7 @@ export default function ExamEditor({
   };
 
   const updateCqQuestion = (index: number, updates: Partial<CqQuestionInput>) => {
+    setCqTotalMarksOverride(null);
     setCqQuestions((prev) => {
       const next = [...prev];
       next[index] = { ...next[index], ...updates };
@@ -226,6 +346,7 @@ export default function ExamEditor({
   };
 
   const removeCqQuestion = (index: number) => {
+    setCqTotalMarksOverride(null);
     setCqQuestions((prev) => {
       const filtered = prev.filter((_, i) => i !== index);
       return filtered.map((q, idx) => ({ ...q, questionNumber: idx + 1 }));
@@ -234,6 +355,8 @@ export default function ExamEditor({
 
   // Calculate CQ Total
   const calculatedCqTotal = cqQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+  const effectiveCqTotal =
+    cqTotalMarksOverride !== null ? Number(cqTotalMarksOverride) || 0 : calculatedCqTotal;
 
   // Submit Handler
   const handleSubmit = async (targetStatus: 'DRAFT' | 'PUBLISHED') => {
@@ -244,10 +367,23 @@ export default function ExamEditor({
       return;
     }
 
+    if (!classroomId) {
+      setFormError('Please select a classroom for this examination');
+      return;
+    }
+
     if (durationMinutes < 1) {
       setFormError('Duration must be at least 1 minute');
       return;
     }
+
+    if (startTime && endTime && new Date(startTime) >= new Date(endTime)) {
+      setFormError('Exam end date & time must be after start date & time');
+      return;
+    }
+
+    const parsedMcqMarks = parseFloat(mcqMarks);
+    const parsedNegMarks = parseFloat(negativeMarks);
 
     setSubmitting(true);
 
@@ -255,10 +391,13 @@ export default function ExamEditor({
       const payload = {
         title: title.trim(),
         description: description.trim(),
+        classroomId,
+        startTime: startTime ? new Date(startTime).toISOString() : null,
+        endTime: endTime ? new Date(endTime).toISOString() : null,
         durationMinutes: Number(durationMinutes),
-        mcqMarks: Number(mcqMarks),
-        negativeMarks: Number(negativeMarks),
-        cqTotalMarks: calculatedCqTotal,
+        mcqMarks: Number.isFinite(parsedMcqMarks) ? Math.max(0.1, parsedMcqMarks) : 1.0,
+        negativeMarks: Number.isFinite(parsedNegMarks) ? Math.max(0, parsedNegMarks) : 0.25,
+        cqTotalMarks: effectiveCqTotal,
         questionPaperUrl,
         questionPaperType,
         questionPaperName,
@@ -280,7 +419,13 @@ export default function ExamEditor({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save exam');
 
-      router.push('/admin/exams');
+      if (redirectTo) {
+        router.push(redirectTo);
+      } else if (typeof window !== 'undefined' && window.location.pathname.startsWith('/teacher')) {
+        router.push(`/teacher/classrooms/${classroomId}`);
+      } else {
+        router.push('/admin/exams');
+      }
     } catch (err: any) {
       setFormError(err.message || 'Something went wrong');
     } finally {
@@ -363,7 +508,7 @@ export default function ExamEditor({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5 flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -387,7 +532,7 @@ export default function ExamEditor({
                 step="0.25"
                 min="0.1"
                 value={mcqMarks}
-                onChange={(e) => setMcqMarks(parseFloat(e.target.value) || 1.0)}
+                onChange={(e) => setMcqMarks(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -401,14 +546,112 @@ export default function ExamEditor({
                 step="0.05"
                 min="0"
                 value={negativeMarks}
-                onChange={(e) => setNegativeMarks(parseFloat(e.target.value) || 0)}
+                onChange={(e) => setNegativeMarks(e.target.value)}
                 placeholder="Default: 0.25"
                 className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               <span className="text-[11px] text-slate-400 mt-0.5 block">
-                Standard negative marking: 0.25 (set 0 for no penalty)
+                Default: 0.25 (set 0 for no penalty)
               </span>
             </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                CQ Total Marks
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={cqTotalMarksOverride !== null ? cqTotalMarksOverride : calculatedCqTotal}
+                onChange={(e) => setCqTotalMarksOverride(e.target.value)}
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <span className="text-[11px] text-slate-400 mt-0.5 block">
+                Auto-summed from CQ rows ({calculatedCqTotal})
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Classroom Assignment & Availability Schedule Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 mb-8 shadow-sm">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2 flex items-center gap-2">
+          <GraduationCap className="w-5 h-5 text-blue-600" />
+          Classroom Assignment & Schedule
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
+          Only enrolled and approved students in the selected classroom will be able to access this exam.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {/* Classroom Dropdown */}
+          <div>
+            <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+              Classroom *
+            </label>
+            {loadingClassrooms ? (
+              <div className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-400">
+                Loading classrooms...
+              </div>
+            ) : classrooms.length === 0 ? (
+              <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300">
+                No classrooms found.{' '}
+                <Link href="/teacher/classrooms" className="underline font-bold">
+                  Create a classroom first
+                </Link>
+                .
+              </div>
+            ) : (
+              <select
+                value={classroomId}
+                onChange={(e) => setClassroomId(e.target.value)}
+                required
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">-- Select Classroom --</option>
+                {classrooms.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.subject} • {c.joinCode})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Start Time */}
+          <div>
+            <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5 flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              Available From (Optional)
+            </label>
+            <input
+              type="datetime-local"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <span className="text-[11px] text-slate-400 mt-1 block">
+              Leave blank to open immediately on publish
+            </span>
+          </div>
+
+          {/* End Time */}
+          <div>
+            <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5 flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              Available Until / Deadline (Optional)
+            </label>
+            <input
+              type="datetime-local"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <span className="text-[11px] text-slate-400 mt-1 block">
+              Leave blank for no closing deadline
+            </span>
           </div>
         </div>
       </div>
@@ -433,14 +676,18 @@ export default function ExamEditor({
                 <p className="text-sm font-semibold text-slate-900 dark:text-white">
                   {questionPaperName || 'Uploaded Question Paper'}
                 </p>
-                <a
-                  href={questionPaperUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  View uploaded file
-                </a>
+                {paperPreviewUrl ? (
+                  <a
+                    href={paperPreviewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    View uploaded file (time-limited link)
+                  </a>
+                ) : (
+                  <span className="text-xs text-slate-500">Stored in private cloud bucket</span>
+                )}
               </div>
             </div>
 
@@ -458,7 +705,24 @@ export default function ExamEditor({
           </div>
         ) : (
           <div>
-            <label className="flex flex-col items-center justify-center w-full h-36 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl cursor-pointer hover:border-blue-500 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-all">
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingPaper(true);
+              }}
+              onDragLeave={() => setIsDraggingPaper(false)}
+              onDrop={async (e) => {
+                e.preventDefault();
+                setIsDraggingPaper(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) await uploadPaperFile(file);
+              }}
+              className={`flex flex-col items-center justify-center w-full h-36 border-2 border-dashed rounded-2xl cursor-pointer transition-all ${
+                isDraggingPaper
+                  ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/30'
+                  : 'border-slate-300 dark:border-slate-700 hover:border-blue-500 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+              }`}
+            >
               <div className="flex flex-col items-center justify-center pt-5 pb-6">
                 <Upload className="w-8 h-8 text-slate-400 mb-2" />
                 <p className="text-sm font-medium text-slate-700 dark:text-slate-200">

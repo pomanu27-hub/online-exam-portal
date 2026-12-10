@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { finalizeSubmissionOnServer, getExamTiming } from '@/lib/examSession';
 
 export async function POST(
   req: NextRequest,
@@ -25,7 +26,7 @@ export async function POST(
       },
       include: {
         exam: {
-          select: { durationMinutes: true },
+          select: { durationMinutes: true, endTime: true },
         },
       },
     });
@@ -42,14 +43,15 @@ export async function POST(
       });
     }
 
-    // Check server timer
-    const startedTime = new Date(submission.startedAt).getTime();
-    const totalAllowedMs = submission.exam.durationMinutes * 60 * 1000;
-    const elapsedMs = Date.now() - startedTime;
-    const graceMs = 30 * 1000; // 30s grace period for autosave
-    const remainingSeconds = Math.max(0, Math.floor((totalAllowedMs - elapsedMs) / 1000));
+    const timing = getExamTiming(
+      submission.startedAt,
+      submission.exam.durationMinutes,
+      Date.now(),
+      submission.exam.endTime
+    );
 
-    if (elapsedMs > totalAllowedMs + graceMs) {
+    if (timing.isHardExpired) {
+      await finalizeSubmissionOnServer(submission.id);
       return NextResponse.json({
         timeExpired: true,
         remainingSeconds: 0,
@@ -57,7 +59,6 @@ export async function POST(
       });
     }
 
-    // Update autosaved state
     await prisma.submission.update({
       where: { id: submission.id },
       data: {
@@ -68,8 +69,8 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      remainingSeconds,
-      timeExpired: remainingSeconds <= 0,
+      remainingSeconds: timing.remainingSeconds,
+      timeExpired: timing.isExpired,
     });
   } catch (error: any) {
     console.error('Autosave error:', error);

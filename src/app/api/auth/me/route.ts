@@ -14,13 +14,17 @@ export async function GET(req: NextRequest) {
       select: {
         id: true,
         username: true,
+        email: true,
         name: true,
         role: true,
+        status: true,
+        institution: true,
+        phone: true,
         createdAt: true,
       },
     });
 
-    if (!user) {
+    if (!user || user.status === 'SUSPENDED') {
       return NextResponse.json({ user: null }, { status: 200 });
     }
 

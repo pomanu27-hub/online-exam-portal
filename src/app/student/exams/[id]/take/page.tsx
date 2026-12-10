@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/AuthContext';
+import PdfViewer from '@/components/PdfViewer';
 import {
   Clock,
   Save,
@@ -82,6 +83,7 @@ export default function TakeExamPage() {
   const [autosaveStatus, setAutosaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const answersRef = useRef(answers);
   const markedRef = useRef(markedForReview);
+  const initCalledForRef = useRef<string | null>(null);
   answersRef.current = answers;
   markedRef.current = markedForReview;
 
@@ -90,14 +92,17 @@ export default function TakeExamPage() {
   const [docxHtml, setDocxHtml] = useState<string | null>(null);
   const [loadingDocx, setLoadingDocx] = useState(false);
 
-  // CQ file uploading progress by CQ number: { [cqNum]: boolean }
-  const [uploadingCq, setUploadingCq] = useState<Record<number, boolean>>({});
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  // CQ file uploading progress by CQ number: { [cqNum]: number | null }
+  const [uploadProgressCq, setUploadProgressCq] = useState<Record<number, number | null>>({});
+  const [dragOverCq, setDragOverCq] = useState<Record<number, boolean>>({});
+  const [previewFile, setPreviewFile] = useState<CqFile | null>(null);
 
   // Load exam and start/resume submission
   const initExam = async () => {
     try {
       setLoading(true);
+      setError('');
+
       // 1. Fetch exam public details (without answer keys)
       const res = await fetch(`/api/student/exams/${examId}`);
       if (res.status === 401) {
@@ -105,13 +110,19 @@ export default function TakeExamPage() {
         return;
       }
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load exam');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load exam');
+      }
 
       setExam(data.exam);
 
+      if (data.exam.mcqQuestions.length === 0 && data.exam.cqQuestions.length > 0) {
+        setSectionTab('cq');
+      }
+
       // If student already finished, redirect to result
       if (data.submission?.status === 'SUBMITTED' || data.submission?.status === 'GRADED') {
-        router.push(`/student/exams/${examId}/result`);
+        router.push(`/student/exams/${examId}/result?submissionId=${data.submission.id}`);
         return;
       }
 
@@ -123,18 +134,24 @@ export default function TakeExamPage() {
         setCqFiles(data.submission.cqFiles || []);
         setRemainingSeconds(data.submission.remainingSeconds ?? data.exam.durationMinutes * 60);
       } else {
-        // Start new session
-        const startRes = await fetch(`/api/student/exams/${examId}/start`, { method: 'POST' });
+        // Start new submission
+        const startRes = await fetch(`/api/student/exams/${examId}/start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
         const startData = await startRes.json();
-        if (!startRes.ok) throw new Error(startData.error || 'Failed to start exam session');
+        if (!startRes.ok) {
+          throw new Error(startData.error || 'Failed to start exam session');
+        }
 
         setSubmission(startData.submission);
         setRemainingSeconds(startData.remainingSeconds);
       }
 
-      // If question paper is docx, fetch HTML conversion
+      // If question paper is docx, fetch HTML conversion securely via examId
       if (data.exam.questionPaperType === 'docx' && data.exam.questionPaperUrl) {
-        loadDocxPreview(data.exam.questionPaperUrl);
+        loadDocxPreview(data.exam.id);
       }
     } catch (err: any) {
       setError(err.message || 'Error loading exam');
@@ -143,10 +160,10 @@ export default function TakeExamPage() {
     }
   };
 
-  const loadDocxPreview = async (url: string) => {
+  const loadDocxPreview = async (targetExamId: string) => {
     setLoadingDocx(true);
     try {
-      const res = await fetch(`/api/docx-preview?url=${encodeURIComponent(url)}`);
+      const res = await fetch(`/api/docx-preview?examId=${encodeURIComponent(targetExamId)}`);
       const data = await res.json();
       if (data.html) {
         setDocxHtml(data.html);
@@ -164,13 +181,22 @@ export default function TakeExamPage() {
         router.push('/login');
         return;
       }
-      if (examId) initExam();
+      const key = `${user.id}:${examId}`;
+      if (examId && initCalledForRef.current !== key) {
+        initCalledForRef.current = key;
+        initExam();
+      }
     }
   }, [user, authLoading, examId]);
 
   // Countdown timer effect
   useEffect(() => {
-    if (remainingSeconds === null || remainingSeconds <= 0 || isSubmitting) return;
+    if (remainingSeconds === null || isSubmitting) return;
+
+    if (remainingSeconds <= 0) {
+      handleAutoSubmit('Time has expired! Submitting your exam automatically...');
+      return;
+    }
 
     const interval = setInterval(() => {
       setRemainingSeconds((prev) => {
@@ -278,11 +304,106 @@ export default function TakeExamPage() {
     );
   };
 
-  // CQ File Upload handler
+  // CQ File Upload handler with Signed direct-to-Supabase PUT (up to 20 MB) + real XHR progress
+  const uploadSingleCqFile = async (cqQuestionNumber: number, file: File): Promise<CqFile> => {
+    const signRes = await fetch(`/api/student/exams/${examId}/upload-cq`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'sign',
+        cqQuestionNumber,
+        fileName: file.name,
+        fileSize: file.size,
+      }),
+    });
+
+    if (signRes.ok) {
+      const signData = await signRes.json();
+
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', signData.uploadUrl);
+        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable) {
+            const pct = Math.round((event.loaded / event.total) * 100);
+            setUploadProgressCq((prev) => ({ ...prev, [cqQuestionNumber]: pct }));
+          }
+        };
+
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            reject(new Error('Failed to upload CQ file to private cloud storage'));
+          }
+        };
+
+        xhr.onerror = () => reject(new Error('Network error during upload'));
+        xhr.send(file);
+      });
+
+      const confirmRes = await fetch(`/api/student/exams/${examId}/upload-cq`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'confirm',
+          cqQuestionNumber,
+          fileName: file.name,
+          fileSize: file.size,
+          storageRef: signData.storageRef,
+        }),
+      });
+      const confirmData = await confirmRes.json();
+      if (!confirmRes.ok || !confirmData.file) {
+        throw new Error(confirmData.error || 'Failed to register uploaded CQ file');
+      }
+      return confirmData.file;
+    }
+
+    if (signRes.status !== 500) {
+      const errData = await signRes.json().catch(() => ({}));
+      throw new Error(errData.error || 'Upload failed');
+    }
+
+    return new Promise((resolve, reject) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('cqQuestionNumber', cqQuestionNumber.toString());
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/student/exams/${examId}/upload-cq`);
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          const pct = Math.round((event.loaded / event.total) * 100);
+          setUploadProgressCq((prev) => ({ ...prev, [cqQuestionNumber]: pct }));
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300 && data.file) {
+            resolve(data.file);
+          } else {
+            reject(new Error(data.error || 'Upload failed'));
+          }
+        } catch {
+          reject(new Error('Upload failed'));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(formData);
+    });
+  };
+
   const handleCqFileUpload = async (cqQuestionNumber: number, files: FileList | null) => {
     if (!files || files.length === 0) return;
 
-    setUploadingCq((prev) => ({ ...prev, [cqQuestionNumber]: true }));
+    setUploadProgressCq((prev) => ({ ...prev, [cqQuestionNumber]: 0 }));
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -292,25 +413,14 @@ export default function TakeExamPage() {
       }
 
       try {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('cqQuestionNumber', cqQuestionNumber.toString());
-
-        const res = await fetch(`/api/student/exams/${examId}/upload-cq`, {
-          method: 'POST',
-          body: formData,
-        });
-
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Upload failed');
-
-        setCqFiles((prev) => [...prev, data.file]);
+        const uploadedFile = await uploadSingleCqFile(cqQuestionNumber, file);
+        setCqFiles((prev) => [...prev, uploadedFile]);
       } catch (err: any) {
         alert(err.message || `Failed to upload ${file.name}`);
       }
     }
 
-    setUploadingCq((prev) => ({ ...prev, [cqQuestionNumber]: false }));
+    setUploadProgressCq((prev) => ({ ...prev, [cqQuestionNumber]: null }));
   };
 
   // Remove CQ file
@@ -342,13 +452,19 @@ export default function TakeExamPage() {
       const res = await fetch(`/api/student/exams/${examId}/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ answers }),
+        body: JSON.stringify({
+          answers,
+        }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Submission failed');
 
-      router.push(`/student/exams/${examId}/result`);
+      router.push(
+        `/student/exams/${examId}/result${
+          data.submission?.id ? `?submissionId=${data.submission.id}` : ''
+        }`
+      );
     } catch (err: any) {
       alert(err.message || 'Error submitting exam');
       setIsSubmitting(false);
@@ -380,13 +496,13 @@ export default function TakeExamPage() {
 
   if (error || !exam) {
     return (
-      <div className="max-w-md mx-auto p-8 text-center">
+      <div className="max-w-md mx-auto my-12 p-8 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
         <p className="text-red-500 font-semibold">{error || 'Exam unavailable'}</p>
         <button
           onClick={() => router.push('/student/exams')}
-          className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-semibold"
+          className="mt-4 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
         >
-          Return to My Exams
+          Return to Student Dashboard
         </button>
       </div>
     );
@@ -416,7 +532,7 @@ export default function TakeExamPage() {
   const markedCount = markedForReview.length;
 
   return (
-    <div className="flex-1 flex flex-col h-[calc(100vh-4rem)] overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Top Bar: Exam Title, Autosave indicator, Timer, Submit */}
       <div className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between shrink-0 z-20">
         <div className="flex items-center gap-3 truncate">
@@ -526,47 +642,41 @@ export default function TakeExamPage() {
           </div>
 
           {/* Paper Content Display */}
-          <div className="flex-1 overflow-auto p-4 flex items-start justify-center">
+          <div className="flex-1 overflow-hidden flex flex-col">
             {exam.questionPaperType === 'pdf' && exam.questionPaperUrl ? (
-              <div
-                style={{ width: `${zoomLevel}%`, minHeight: '100%' }}
-                className="h-full w-full transition-all"
-              >
-                <iframe
-                  src={`${exam.questionPaperUrl}#toolbar=1&navpanes=0`}
-                  className="w-full h-full min-h-[600px] rounded-lg shadow-sm border border-slate-200 dark:border-slate-800 bg-white"
-                />
-              </div>
+              <PdfViewer url={exam.questionPaperUrl} zoomLevel={zoomLevel} />
             ) : exam.questionPaperType === 'docx' ? (
-              <div
-                style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }}
-                className="w-full max-w-3xl bg-white dark:bg-slate-900 p-8 rounded-xl shadow-md border border-slate-200 dark:border-slate-800 transition-transform"
-              >
-                {loadingDocx ? (
-                  <div className="p-8 text-center text-sm text-slate-400">
-                    Converting & rendering Word document...
-                  </div>
-                ) : docxHtml ? (
-                  <div
-                    className="docx-rendered-content text-slate-900 dark:text-slate-100"
-                    dangerouslySetInnerHTML={{ __html: docxHtml }}
-                  />
-                ) : (
-                  <div className="text-center p-8 text-slate-500">
-                    Question paper file is ready. You can also{' '}
-                    <a
-                      href={exam.questionPaperUrl}
-                      download
-                      className="text-blue-500 underline"
-                    >
-                      download it here
-                    </a>
-                    .
-                  </div>
-                )}
+              <div className="flex-1 overflow-auto p-4 flex items-start justify-center">
+                <div
+                  style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }}
+                  className="w-full max-w-3xl bg-white dark:bg-slate-900 p-8 rounded-xl shadow-md border border-slate-200 dark:border-slate-800 transition-transform"
+                >
+                  {loadingDocx ? (
+                    <div className="p-8 text-center text-sm text-slate-400">
+                      Converting & rendering Word document...
+                    </div>
+                  ) : docxHtml ? (
+                    <div
+                      className="docx-rendered-content text-slate-900 dark:text-slate-100"
+                      dangerouslySetInnerHTML={{ __html: docxHtml }}
+                    />
+                  ) : (
+                    <div className="text-center p-8 text-slate-500">
+                      Question paper file is ready. You can also{' '}
+                      <a
+                        href={exam.questionPaperUrl}
+                        download
+                        className="text-blue-500 underline"
+                      >
+                        download it here
+                      </a>
+                      .
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="text-center p-12 text-slate-400">
+              <div className="flex-1 overflow-auto p-12 text-center text-slate-400">
                 <FileText className="w-12 h-12 mx-auto mb-2 opacity-50" />
                 <p className="text-sm font-medium">No question paper uploaded for this exam.</p>
                 <p className="text-xs mt-1">Please answer the questions in the right panel.</p>
@@ -779,7 +889,9 @@ export default function TakeExamPage() {
                 const files = cqFiles.filter(
                   (f) => f.cqQuestionNumber === cq.questionNumber
                 );
-                const isUploading = uploadingCq[cq.questionNumber];
+                const progress = uploadProgressCq[cq.questionNumber] ?? null;
+                const isUploading = progress !== null;
+                const isDragging = !!dragOverCq[cq.questionNumber];
 
                 return (
                   <div
@@ -807,7 +919,25 @@ export default function TakeExamPage() {
                     </div>
 
                     {/* Drag & Drop Upload Zone */}
-                    <label className="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl cursor-pointer hover:border-indigo-500 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-all mb-4">
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverCq((prev) => ({ ...prev, [cq.questionNumber]: true }));
+                      }}
+                      onDragLeave={() =>
+                        setDragOverCq((prev) => ({ ...prev, [cq.questionNumber]: false }))
+                      }
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragOverCq((prev) => ({ ...prev, [cq.questionNumber]: false }));
+                        handleCqFileUpload(cq.questionNumber, e.dataTransfer.files);
+                      }}
+                      className={`flex flex-col items-center justify-center w-full h-28 border-2 border-dashed rounded-xl cursor-pointer transition-all mb-4 ${
+                        isDragging
+                          ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/40'
+                          : 'border-slate-300 dark:border-slate-700 hover:border-indigo-500 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
                       <div className="flex flex-col items-center justify-center text-center p-2">
                         <Upload className="w-6 h-6 text-slate-400 mb-1" />
                         <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -820,18 +950,30 @@ export default function TakeExamPage() {
                       <input
                         type="file"
                         multiple
-                        onChange={(e) =>
-                          handleCqFileUpload(cq.questionNumber, e.target.files)
-                        }
+                        onChange={(e) => {
+                          handleCqFileUpload(cq.questionNumber, e.target.files);
+                          e.target.value = '';
+                        }}
                         disabled={isUploading}
                         className="hidden"
                       />
                     </label>
 
                     {isUploading && (
-                      <div className="mb-4 p-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 text-xs font-medium flex items-center gap-2 animate-pulse">
-                        <Upload className="w-3.5 h-3.5" />
-                        Uploading your files...
+                      <div className="mb-4 p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900">
+                        <div className="flex items-center justify-between text-blue-600 dark:text-blue-400 text-xs font-medium mb-1.5">
+                          <span className="flex items-center gap-1.5">
+                            <Upload className="w-3.5 h-3.5 animate-bounce" />
+                            Uploading file...
+                          </span>
+                          <span className="font-mono font-bold">{progress}%</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-blue-200 dark:bg-blue-900 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-blue-600 transition-all duration-150"
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
                       </div>
                     )}
 
@@ -854,12 +996,13 @@ export default function TakeExamPage() {
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
-                              {file.fileType === 'image' && (
+                              {(file.fileType === 'image' || file.fileType === 'pdf') && (
                                 <button
                                   type="button"
-                                  onClick={() => setPreviewImage(file.fileUrl)}
-                                  className="text-blue-500 hover:text-blue-600 font-medium text-xs px-2 py-0.5"
+                                  onClick={() => setPreviewFile(file)}
+                                  className="text-blue-500 hover:text-blue-600 font-medium text-xs px-2 py-0.5 flex items-center gap-1"
                                 >
+                                  <Eye className="w-3.5 h-3.5" />
                                   Preview
                                 </button>
                               )}
@@ -952,21 +1095,34 @@ export default function TakeExamPage() {
         </div>
       )}
 
-      {/* Image Preview Modal */}
-      {previewImage && (
+      {/* File Preview Modal */}
+      {previewFile && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="relative max-w-3xl max-h-[90vh]">
-            <button
-              onClick={() => setPreviewImage(null)}
-              className="absolute -top-10 right-0 text-white hover:text-slate-300 p-2"
-            >
-              <X className="w-6 h-6" />
-            </button>
-            <img
-              src={previewImage}
-              alt="Preview"
-              className="max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl"
-            />
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-xs font-bold truncate">{previewFile.fileName}</span>
+              <button
+                onClick={() => setPreviewFile(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-slate-100 dark:bg-slate-950">
+              {previewFile.fileType === 'image' ? (
+                <img
+                  src={previewFile.fileUrl}
+                  alt={previewFile.fileName}
+                  className="max-w-full max-h-[75vh] object-contain rounded-xl shadow"
+                />
+              ) : (
+                <iframe
+                  src={previewFile.fileUrl}
+                  className="w-full h-[75vh] rounded-xl border-0 bg-white"
+                  title={previewFile.fileName}
+                />
+              )}
+            </div>
           </div>
         </div>
       )}

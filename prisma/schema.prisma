@@ -1,6 +1,7 @@
 datasource db {
-  provider = "sqlite"
-  url      = "file:./dev.db"
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 generator client {
@@ -8,19 +9,82 @@ generator client {
 }
 
 model User {
-  id          String       @id @default(cuid())
-  username    String       @unique
-  name        String
-  password    String
-  role        String       @default("STUDENT") // "ADMIN" or "STUDENT"
-  createdAt   DateTime     @default(now())
-  submissions Submission[]
+  id                     String                  @id @default(cuid())
+  username               String                  @unique
+  email                  String?                 @unique
+  name                   String
+  password               String
+  role                   String                  @default("STUDENT") // "ADMIN", "TEACHER", or "STUDENT"
+  status                 String                  @default("ACTIVE")  // "ACTIVE" or "SUSPENDED"
+  institution            String?
+  phone                  String?
+  createdAt              DateTime                @default(now())
+  classrooms             Classroom[]             @relation("TeacherClassrooms")
+  classroomMemberships   ClassroomMember[]
+  announcements          ClassroomAnnouncement[]
+  createdExams           Exam[]                  @relation("TeacherExams")
+  submissions            Submission[]
+}
+
+model Classroom {
+  id               String                  @id @default(cuid())
+  name             String
+  subject          String
+  description      String?
+  grade            String?
+  institution      String?
+  imageUrl         String?
+  teacherId        String
+  joinCode         String                  @unique
+  invitationToken  String                  @unique
+  approvalRequired Boolean                 @default(false)
+  joiningEnabled   Boolean                 @default(true)
+  status           String                  @default("ACTIVE") // "ACTIVE" or "ARCHIVED"
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  teacher          User                    @relation("TeacherClassrooms", fields: [teacherId], references: [id], onDelete: Cascade)
+  members          ClassroomMember[]
+  announcements    ClassroomAnnouncement[]
+  exams            Exam[]
+
+  @@index([teacherId])
+}
+
+model ClassroomMember {
+  id          String    @id @default(cuid())
+  classroomId String
+  studentId   String
+  status      String    @default("APPROVED") // "PENDING", "APPROVED", "REJECTED"
+  joinedAt    DateTime  @default(now())
+  classroom   Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  student     User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([classroomId, studentId])
+  @@index([classroomId])
+  @@index([studentId])
+}
+
+model ClassroomAnnouncement {
+  id          String    @id @default(cuid())
+  classroomId String
+  teacherId   String
+  title       String
+  content     String
+  createdAt   DateTime  @default(now())
+  classroom   Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  teacher     User      @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@index([classroomId])
 }
 
 model Exam {
   id                  String        @id @default(cuid())
   title               String
   description         String?
+  classroomId         String?
+  teacherId           String?
+  startTime           DateTime?
+  endTime             DateTime?
   durationMinutes     Int           @default(30)
   mcqMarks            Float         @default(1.0)
   negativeMarks       Float         @default(0.25)
@@ -32,9 +96,15 @@ model Exam {
   optionsPerMcqGlobal Int           @default(4)
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
+  classroom           Classroom?    @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  teacher             User?         @relation("TeacherExams", fields: [teacherId], references: [id], onDelete: SetNull)
   mcqQuestions        McqQuestion[]
   cqQuestions         CqQuestion[]
   submissions         Submission[]
+
+  @@index([classroomId])
+  @@index([teacherId])
+  @@index([status])
 }
 
 model McqQuestion {

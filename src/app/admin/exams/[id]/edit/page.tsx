@@ -17,7 +17,7 @@ export default function EditExamPage() {
 
   useEffect(() => {
     if (!authLoading) {
-      if (!user || user.role !== 'ADMIN') {
+      if (!user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
         router.push('/login');
         return;
       }
@@ -39,7 +39,7 @@ export default function EditExamPage() {
     }
   }, [user, authLoading, id, router]);
 
-  if (authLoading || loading) {
+  if (authLoading || loading || !user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
@@ -55,5 +55,12 @@ export default function EditExamPage() {
     );
   }
 
-  return <ExamEditor initialData={examData} mode="edit" />;
+  const redirectTo =
+    user.role === 'TEACHER'
+      ? examData.classroomId
+        ? `/teacher/classrooms/${examData.classroomId}`
+        : '/teacher/exams'
+      : '/admin/exams';
+
+  return <ExamEditor initialData={examData} mode="edit" redirectTo={redirectTo} />;
 }

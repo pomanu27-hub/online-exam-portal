@@ -1,35 +1,44 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { comparePassword, setAuthCookie, signToken } from '@/lib/auth';
+import { comparePassword, setAuthCookie, signToken, UserRole } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
   try {
-    const { username, password } = await req.json();
+    const body = await req.json();
+    const identifier = (body.identifier || body.email || body.username || '').trim().toLowerCase();
+    const password = body.password || '';
 
-    if (!username || !password) {
+    if (!identifier || !password) {
       return NextResponse.json(
-        { error: 'Username and password are required' },
+        { error: 'Email/Username and password are required' },
         { status: 400 }
       );
     }
 
-    const cleanUsername = username.trim().toLowerCase();
-
-    const user = await prisma.user.findUnique({
-      where: { username: cleanUsername },
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ username: identifier }, { email: identifier }],
+      },
     });
 
     if (!user) {
       return NextResponse.json(
-        { error: 'Invalid username or password' },
+        { error: 'Invalid credentials' },
         { status: 401 }
+      );
+    }
+
+    if (user.status === 'SUSPENDED') {
+      return NextResponse.json(
+        { error: 'Your account has been suspended. Please contact the platform administrator.' },
+        { status: 403 }
       );
     }
 
     const isMatch = await comparePassword(password, user.password);
     if (!isMatch) {
       return NextResponse.json(
-        { error: 'Invalid username or password' },
+        { error: 'Invalid credentials' },
         { status: 401 }
       );
     }
@@ -37,8 +46,9 @@ export async function POST(req: NextRequest) {
     const token = signToken({
       userId: user.id,
       username: user.username,
+      email: user.email,
       name: user.name,
-      role: user.role as 'ADMIN' | 'STUDENT',
+      role: user.role as UserRole,
     });
 
     const response = NextResponse.json({
@@ -46,8 +56,12 @@ export async function POST(req: NextRequest) {
       user: {
         id: user.id,
         username: user.username,
+        email: user.email,
         name: user.name,
         role: user.role,
+        status: user.status,
+        institution: user.institution,
+        phone: user.phone,
       },
     });
 

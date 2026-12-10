@@ -62,7 +62,12 @@ export default function ExamResultPage() {
   const fetchResult = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`/api/student/exams/${examId}/result`);
+      const subId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('submissionId')
+          : null;
+      const query = subId ? `?submissionId=${encodeURIComponent(subId)}` : '';
+      const res = await fetch(`/api/student/exams/${examId}/result${query}`);
       if (res.status === 401) {
         router.push('/login');
         return;
@@ -121,13 +126,23 @@ export default function ExamResultPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
       {/* Back button */}
-      <Link
-        href="/student/exams"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mb-4 transition-colors"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        Back to Available Exams (পরীক্ষাসমূহ)
-      </Link>
+      <div className="flex flex-wrap items-center gap-4 mb-4">
+        <Link
+          href="/student/exams"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to Dashboard
+        </Link>
+        {exam.classroom && (
+          <Link
+            href={`/student/classrooms/${exam.classroom.id}`}
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            {exam.classroom.name} ({exam.classroom.subject})
+          </Link>
+        )}
+      </div>
 
       {/* Main Score Hero Card */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 mb-8 shadow-sm">

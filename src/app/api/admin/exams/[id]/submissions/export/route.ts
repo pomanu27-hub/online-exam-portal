@@ -8,17 +8,26 @@ export async function GET(
 ) {
   try {
     const user = await getCurrentUser(req);
-    if (!user || user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Unauthorized: Admin access required' }, { status: 403 });
+    if (!user || (user.role !== 'ADMIN' && user.role !== 'TEACHER')) {
+      return NextResponse.json({ error: 'Unauthorized: Teacher or Admin access required' }, { status: 403 });
     }
 
     const { id } = await params;
     const exam = await prisma.exam.findUnique({
       where: { id },
+      include: { classroom: { select: { teacherId: true } } },
     });
 
     if (!exam) {
       return NextResponse.json({ error: 'Exam not found' }, { status: 404 });
+    }
+
+    if (
+      user.role !== 'ADMIN' &&
+      exam.teacherId !== user.userId &&
+      exam.classroom?.teacherId !== user.userId
+    ) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const submissions = await prisma.submission.findMany({
@@ -69,7 +78,7 @@ export async function GET(
       s.submittedAt ? escapeCsv(s.submittedAt.toISOString()) : 'N/A',
     ]);
 
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 
     const filename = `submissions_${exam.title.replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now()}.csv`;
 

@@ -4,12 +4,13 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/components/AuthContext';
-import { BookOpen, Lock, User as UserIcon, Type, ArrowRight } from 'lucide-react';
+import { BookOpen, Lock, User as UserIcon, Type, Mail, ArrowRight } from 'lucide-react';
 
 export default function RegisterPage() {
   const router = useRouter();
   const { login } = useAuth();
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -31,7 +32,7 @@ export default function RegisterPage() {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, name, password }),
+        body: JSON.stringify({ username, email, name, password }),
       });
 
       const data = await res.json();
@@ -40,7 +41,17 @@ export default function RegisterPage() {
       }
 
       login(data.user);
-      router.push('/student/exams');
+
+      const redirect =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('redirect')
+          : null;
+
+      if (redirect && redirect.startsWith('/')) {
+        router.push(redirect);
+      } else {
+        router.push('/student/exams');
+      }
     } catch (err: any) {
       setError(err.message || 'Something went wrong');
     } finally {
@@ -59,7 +70,7 @@ export default function RegisterPage() {
             Student Registration / শিক্ষার্থী নিবন্ধন
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Create an account to attend online examinations
+            Create a student account to join classrooms and attend exams
           </p>
         </div>
 
@@ -72,7 +83,7 @@ export default function RegisterPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
-              Full Name / পুরো নাম
+              Full Name / পুরো নাম *
             </label>
             <div className="relative">
               <Type className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -89,7 +100,7 @@ export default function RegisterPage() {
 
           <div>
             <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
-              Username
+              Username *
             </label>
             <div className="relative">
               <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -106,16 +117,15 @@ export default function RegisterPage() {
 
           <div>
             <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
-              Password
+              Email Address (Optional)
             </label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
               <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Choose a strong password"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="student@example.com"
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -123,7 +133,25 @@ export default function RegisterPage() {
 
           <div>
             <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
-              Confirm Password
+              Password *
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 6 characters"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+              Confirm Password *
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -148,11 +176,22 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        <div className="mt-6 text-center text-xs text-slate-500 dark:text-slate-400">
-          Already have an account?{' '}
-          <Link href="/login" className="text-blue-600 dark:text-blue-400 font-semibold hover:underline">
-            Sign In here
-          </Link>
+        <div className="mt-6 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
+          <div>
+            Already have an account?{' '}
+            <Link href="/login" className="text-blue-600 dark:text-blue-400 font-semibold hover:underline">
+              Sign In here
+            </Link>
+          </div>
+          <div>
+            Want to create classrooms & exams?{' '}
+            <Link
+              href="/register/teacher"
+              className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+            >
+              Register as Teacher
+            </Link>
+          </div>
         </div>
       </div>
     </div>

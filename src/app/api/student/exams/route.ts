@@ -9,38 +9,61 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const exams = await prisma.exam.findMany({
-      where: { status: 'PUBLISHED' },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        durationMinutes: true,
-        mcqMarks: true,
-        negativeMarks: true,
-        cqTotalMarks: true,
-        createdAt: true,
-        _count: {
-          select: {
-            mcqQuestions: true,
-            cqQuestions: true,
-          },
-        },
-        submissions: {
-          where: { studentId: user.userId },
-          select: {
-            id: true,
-            status: true,
-            startedAt: true,
-            submittedAt: true,
-            mcqScore: true,
-            cqScore: true,
-            totalScore: true,
-          },
-        },
+    const approvedMemberships = await prisma.classroomMember.findMany({
+      where: {
+        studentId: user.userId,
+        status: 'APPROVED',
+        classroom: { status: 'ACTIVE' },
       },
+      select: { classroomId: true },
     });
+
+    const classroomIds = approvedMemberships.map((m) => m.classroomId);
+
+    const exams =
+      classroomIds.length > 0
+        ? await prisma.exam.findMany({
+            where: {
+              status: 'PUBLISHED',
+              classroomId: { in: classroomIds },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              classroomId: true,
+              startTime: true,
+              endTime: true,
+              durationMinutes: true,
+              mcqMarks: true,
+              negativeMarks: true,
+              cqTotalMarks: true,
+              createdAt: true,
+              classroom: {
+                select: { id: true, name: true, subject: true },
+              },
+              _count: {
+                select: {
+                  mcqQuestions: true,
+                  cqQuestions: true,
+                },
+              },
+              submissions: {
+                where: { studentId: user.userId },
+                select: {
+                  id: true,
+                  status: true,
+                  startedAt: true,
+                  submittedAt: true,
+                  mcqScore: true,
+                  cqScore: true,
+                  totalScore: true,
+                },
+              },
+            },
+          })
+        : [];
 
     const formattedExams = exams.map((exam) => {
       const submission = exam.submissions[0] || null;
@@ -48,6 +71,10 @@ export async function GET(req: NextRequest) {
         id: exam.id,
         title: exam.title,
         description: exam.description,
+        classroomId: exam.classroomId,
+        classroom: exam.classroom,
+        startTime: exam.startTime,
+        endTime: exam.endTime,
         durationMinutes: exam.durationMinutes,
         mcqMarks: exam.mcqMarks,
         negativeMarks: exam.negativeMarks,
@@ -55,17 +82,7 @@ export async function GET(req: NextRequest) {
         totalMcq: exam._count.mcqQuestions,
         totalCq: exam._count.cqQuestions,
         createdAt: exam.createdAt,
-        submission: submission
-          ? {
-              id: submission.id,
-              status: submission.status,
-              startedAt: submission.startedAt,
-              submittedAt: submission.submittedAt,
-              mcqScore: submission.mcqScore,
-              cqScore: submission.cqScore,
-              totalScore: submission.totalScore,
-            }
-          : null,
+        submission,
       };
     });
 
