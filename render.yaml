@@ -1,13 +1,11 @@
-# Render Blueprint configuration for Next.js + PostgreSQL + Private Supabase Storage
-# For external persistent Supabase PostgreSQL (no 30-day free tier expiry),
-# replace the `fromDatabase` blocks with `sync: false` and set your Supabase URLs in Render Dashboard.
+# Render Blueprint for Next.js + Supabase PostgreSQL + Private Supabase Storage
 services:
   - type: web
     name: online-exam-portal
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npm run build
-    startCommand: npx prisma db push --skip-generate && npm run start
+    startCommand: npx --no-install prisma db push --skip-generate && npm run start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -15,26 +13,16 @@ services:
       - key: RENDER
         value: "true"
       - key: DATABASE_URL
-        fromDatabase:
-          name: online-exam-db
-          property: connectionString
+        sync: false
       - key: DIRECT_URL
-        fromDatabase:
-          name: online-exam-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: SUPABASE_URL
-        sync: false
+        value: https://cijiacwmrmtxdcvnmbia.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: SUPABASE_PAPERS_BUCKET
         value: exam-papers
       - key: SUPABASE_SUBMISSIONS_BUCKET
         value: cq-submissions
-
-databases:
-  - name: online-exam-db
-    plan: free
-    databaseName: exam_portal
-    user: exam_user

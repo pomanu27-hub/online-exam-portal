@@ -132,16 +132,18 @@ npx prisma db push
 
 ---
 
-### Option B: Deploy to Render (Free Node.js Web Service via `render.yaml`)
-1. Push your repository to GitHub (first run `git rm --cached prisma/dev.db` so the old local SQLite binary is excluded from GitHub).
-2. In the [Render Dashboard](https://dashboard.render.com), choose **New -> Blueprint** (or **New -> Web Service**) and connect your GitHub repository.
-3. Render reads `render.yaml`:
+### Option B: Deploy to Render + Supabase (Free Plan via `render.yaml`)
+1. Connect your GitHub repository in the [Render Dashboard](https://dashboard.render.com) -> **New + -> Blueprint** (`pomanu27-hub/online-exam-portal`).
+2. Render reads `render.yaml`:
    - **Build Command**: `npm install --include=dev && npm run build`
-   - **Start Command**: `npx prisma db push --skip-generate && npm run start`
+   - **Start Command**: `npx --no-install prisma db push --skip-generate && npm run start` (safely syncs schema without dropping data)
    - **Health Check Path**: `/api/health`
-   - **Free Plan PostgreSQL**: provisioned automatically (`online-exam-db`), or override `DATABASE_URL` / `DIRECT_URL` with your Supabase PostgreSQL URLs to avoid Render's 30-day free-tier database expiry.
-4. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment Variables so uploaded question papers, covers, and CQ submissions persist across free-tier spin-downs in private Supabase buckets.
-5. After deploy succeeds, run `npm run migrate:data` (from local with production `DATABASE_URL` & Supabase vars) or `npm run seed` via Render Shell to load demo/existing data.
+   - **JWT_SECRET**: Auto-generated securely by Render (`generateValue: true`).
+3. Set the 3 unsynced secrets cleanly in Render Environment Variables from Supabase (`cijiacwmrmtxdcvnmbia`):
+   - `DATABASE_URL`: Supabase **Transaction Pooler** (`aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true`)
+   - `DIRECT_URL`: Supabase **Session Pooler** (`aws-0-<region>.pooler.supabase.com:5432/postgres` — IPv4-compatible on Render!)
+   - `SUPABASE_SERVICE_ROLE_KEY`: Supabase `service_role` secret key (used server-side only for private buckets `exam-papers` and `cq-submissions`)
+4. Deploy! Once live, verify `https://<your-service>.onrender.com/api/health`, then optionally run `npm run migrate:data` (to preserve local SQLite data) or `npm run seed` (for demo accounts/exam).
 
 ---
 
