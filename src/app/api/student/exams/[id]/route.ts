@@ -43,6 +43,10 @@ export async function GET(
         questionPaperName: true,
         status: true,
         optionsPerMcqGlobal: true,
+        lockdownEnabled: true,
+        maxViolations: true,
+        lockdownWarningMessage: true,
+        autoSubmitOnViolation: true,
         classroom: {
           select: { id: true, name: true, subject: true },
         },
@@ -83,6 +87,15 @@ export async function GET(
                 uploadedAt: true,
               },
               orderBy: { uploadedAt: 'asc' },
+            },
+            violations: {
+              select: {
+                id: true,
+                violationNumber: true,
+                violationType: true,
+                occurredAt: true,
+              },
+              orderBy: { violationNumber: 'asc' },
             },
           },
         })
@@ -140,6 +153,10 @@ export async function GET(
             mcqScore: submission.mcqScore,
             cqScore: submission.cqScore,
             totalScore: submission.totalScore,
+            violationCount: submission.violationCount,
+            submissionReason: submission.submissionReason,
+            terminatedAt: submission.terminatedAt,
+            violations: (submission as any).violations || [],
             answers: submission.answersJson ? JSON.parse(submission.answersJson) : {},
             markedForReview: submission.markedForReviewJson
               ? JSON.parse(submission.markedForReviewJson)

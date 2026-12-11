@@ -54,6 +54,8 @@ export async function GET(
       'MCQ Correct',
       'MCQ Wrong',
       'MCQ Skipped',
+      'Violations',
+      'Submission Reason',
       'Started At',
       'Submitted At',
     ];
@@ -74,6 +76,8 @@ export async function GET(
       s.mcqCorrect ?? 0,
       s.mcqWrong ?? 0,
       s.mcqSkipped ?? 0,
+      s.violationCount ?? 0,
+      escapeCsv(s.submissionReason || 'MANUAL_SUBMIT'),
       escapeCsv(s.startedAt.toISOString()),
       s.submittedAt ? escapeCsv(s.submittedAt.toISOString()) : 'N/A',
     ]);

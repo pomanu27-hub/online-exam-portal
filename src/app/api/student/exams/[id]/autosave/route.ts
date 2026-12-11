@@ -38,6 +38,9 @@ export async function POST(
     if (submission.status !== 'IN_PROGRESS') {
       return NextResponse.json({
         timeExpired: true,
+        terminated: submission.submissionReason === 'EXAM_LOCKDOWN_VIOLATION',
+        submissionReason: submission.submissionReason,
+        violationCount: submission.violationCount,
         status: submission.status,
         message: 'Exam is already submitted',
       });

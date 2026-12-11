@@ -93,8 +93,12 @@ model Exam {
   questionPaperType   String?       // "pdf" or "docx"
   questionPaperName   String?
   status              String        @default("DRAFT") // "DRAFT" or "PUBLISHED"
-  optionsPerMcqGlobal Int           @default(4)
-  createdAt           DateTime      @default(now())
+  optionsPerMcqGlobal     Int             @default(4)
+  lockdownEnabled         Boolean         @default(true)
+  maxViolations           Int             @default(2)
+  lockdownWarningMessage  String?
+  autoSubmitOnViolation   Boolean         @default(true)
+  createdAt               DateTime        @default(now())
   updatedAt           DateTime      @updatedAt
   classroom           Classroom?    @relation(fields: [classroomId], references: [id], onDelete: Cascade)
   teacher             User?         @relation("TeacherExams", fields: [teacherId], references: [id], onDelete: SetNull)
@@ -145,14 +149,34 @@ model Submission {
   mcqSkipped          Int?
   answersJson         String?            // JSON string: { "1": "A", "2": "C" }
   markedForReviewJson String?            // JSON string: [1, 3]
+  violationCount      Int                @default(0)
+  submissionReason    String             @default("MANUAL_SUBMIT") // "MANUAL_SUBMIT", "TIME_EXPIRED", "EXAM_LOCKDOWN_VIOLATION"
+  terminatedAt        DateTime?
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
   exam                Exam               @relation(fields: [examId], references: [id], onDelete: Cascade)
   student             User               @relation(fields: [studentId], references: [id], onDelete: Cascade)
   cqFiles             CqSubmissionFile[]
   cqEvaluations       CqEvaluation[]
+  violations          ExamViolation[]
 
   @@unique([examId, studentId])
+}
+
+model ExamViolation {
+  id              String     @id @default(cuid())
+  submissionId    String
+  examId          String
+  studentId       String
+  violationNumber Int
+  violationType   String     // "TAB_SWITCH", "WINDOW_BLUR", "FULLSCREEN_EXIT", "PAGE_LEAVE"
+  details         String?
+  occurredAt      DateTime   @default(now())
+  submission      Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, violationNumber])
+  @@index([submissionId])
+  @@index([examId, studentId])
 }
 
 model CqSubmissionFile {

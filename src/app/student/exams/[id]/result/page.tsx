@@ -144,6 +144,25 @@ export default function ExamResultPage() {
         )}
       </div>
 
+      {/* Lockdown Termination Alert (if terminated due to rule violations) */}
+      {submission.submissionReason === 'EXAM_LOCKDOWN_VIOLATION' && (
+        <div className="mb-6 p-5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-300">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-sm font-extrabold">
+                Examination Terminated Automatically ({submission.violationCount}/{exam.maxViolations || 2} Violations)
+              </h2>
+              <p className="text-xs sm:text-sm mt-1">
+                {(exam.maxViolations || 2) === 2
+                  ? 'Your examination has been automatically submitted because you violated the examination rules twice.'
+                  : `Your examination has been automatically submitted after reaching ${submission.violationCount} examination rule violations.`}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Score Hero Card */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 mb-8 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800">

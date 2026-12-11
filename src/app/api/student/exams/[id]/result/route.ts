@@ -41,6 +41,7 @@ export async function GET(
         },
         cqFiles: { orderBy: { uploadedAt: 'asc' } },
         cqEvaluations: true,
+        violations: { orderBy: { violationNumber: 'asc' } },
       },
     });
 
@@ -126,12 +127,18 @@ export async function GET(
         mcqMarks: exam.mcqMarks,
         negativeMarks: exam.negativeMarks,
         cqTotalMarks: exam.cqTotalMarks,
+        maxViolations: exam.maxViolations,
+        lockdownEnabled: exam.lockdownEnabled,
       },
       submission: {
         id: submission.id,
         startedAt: submission.startedAt,
         submittedAt: submission.submittedAt,
         status: submission.status,
+        submissionReason: submission.submissionReason,
+        violationCount: submission.violationCount,
+        terminatedAt: submission.terminatedAt,
+        violations: submission.violations,
       },
       mcqStats: {
         totalQuestions: scoringResult.totalQuestions,

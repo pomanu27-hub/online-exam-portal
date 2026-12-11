@@ -73,6 +73,10 @@ export async function POST(req: NextRequest) {
       questionPaperName,
       status,
       optionsPerMcqGlobal,
+      lockdownEnabled,
+      maxViolations,
+      lockdownWarningMessage,
+      autoSubmitOnViolation,
       mcqQuestions,
       cqQuestions,
     } = body;
@@ -138,6 +142,13 @@ export async function POST(req: NextRequest) {
         optionsPerMcqGlobal: Number.isFinite(parsedGlobalOpts)
           ? Math.min(6, Math.max(2, parsedGlobalOpts))
           : 4,
+        lockdownEnabled: lockdownEnabled === undefined ? true : Boolean(lockdownEnabled),
+        maxViolations: Number.isFinite(parseInt(maxViolations, 10))
+          ? Math.min(10, Math.max(1, parseInt(maxViolations, 10)))
+          : 2,
+        lockdownWarningMessage: lockdownWarningMessage ? String(lockdownWarningMessage).trim() : null,
+        autoSubmitOnViolation:
+          autoSubmitOnViolation === undefined ? true : Boolean(autoSubmitOnViolation),
         mcqQuestions: {
           create: (mcqQuestions || []).map((q: any, idx: number) => ({
             questionNumber: q.questionNumber || idx + 1,

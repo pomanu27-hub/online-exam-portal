@@ -14,6 +14,7 @@ import {
   Clock,
   GraduationCap,
   Calendar,
+  ShieldAlert,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -46,6 +47,10 @@ export interface ExamFormData {
   questionPaperName: string | null;
   status: 'DRAFT' | 'PUBLISHED';
   optionsPerMcqGlobal: number;
+  lockdownEnabled?: boolean;
+  maxViolations?: number;
+  lockdownWarningMessage?: string | null;
+  autoSubmitOnViolation?: boolean;
   mcqQuestions: McqQuestionInput[];
   cqQuestions: CqQuestionInput[];
 }
@@ -102,6 +107,20 @@ export default function ExamEditor({
   const [loadingClassrooms, setLoadingClassrooms] = useState(true);
   const [startTime, setStartTime] = useState<string>(toDatetimeLocal(initialData?.startTime));
   const [endTime, setEndTime] = useState<string>(toDatetimeLocal(initialData?.endTime));
+
+  // Examination Lockdown / Anti-Cheating Settings
+  const [lockdownEnabled, setLockdownEnabled] = useState<boolean>(
+    initialData?.lockdownEnabled !== undefined ? initialData.lockdownEnabled : true
+  );
+  const [maxViolations, setMaxViolations] = useState<number>(
+    initialData?.maxViolations ?? 2
+  );
+  const [autoSubmitOnViolation, setAutoSubmitOnViolation] = useState<boolean>(
+    initialData?.autoSubmitOnViolation !== undefined ? initialData.autoSubmitOnViolation : true
+  );
+  const [lockdownWarningMessage, setLockdownWarningMessage] = useState<string>(
+    initialData?.lockdownWarningMessage || ''
+  );
 
   useEffect(() => {
     async function loadClassrooms() {
@@ -403,6 +422,10 @@ export default function ExamEditor({
         questionPaperName,
         status: targetStatus,
         optionsPerMcqGlobal,
+        lockdownEnabled,
+        maxViolations: Math.min(10, Math.max(1, Number(maxViolations) || 2)),
+        lockdownWarningMessage: lockdownWarningMessage.trim() || null,
+        autoSubmitOnViolation,
         mcqQuestions,
         cqQuestions,
       };
@@ -653,6 +676,79 @@ export default function ExamEditor({
               Leave blank for no closing deadline
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Examination Lockdown & Anti-Cheating Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 mb-8 shadow-sm">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2 flex items-center gap-2">
+          <ShieldAlert className="w-5 h-5 text-amber-600" />
+          Examination Lockdown &amp; Anti-Cheating
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
+          Monitor tab switches, window focus loss, fullscreen exits, and page-leave attempts during an active exam with server-side violation tracking. Note: web browsers can detect focus/tab switches on the active browser session, but cannot prevent external devices or OS screenshots.
+        </p>
+
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-6">
+            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lockdownEnabled}
+                onChange={(e) => setLockdownEnabled(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
+              />
+              Enable Examination Lockdown
+            </label>
+
+            {lockdownEnabled && (
+              <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSubmitOnViolation}
+                  onChange={(e) => setAutoSubmitOnViolation(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                />
+                Auto-submit &amp; terminate exam on reaching max violations
+              </label>
+            )}
+          </div>
+
+          {lockdownEnabled && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-2">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                  Max Allowed Violations
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={maxViolations}
+                  onChange={(e) =>
+                    setMaxViolations(Math.min(10, Math.max(1, parseInt(e.target.value, 10) || 2)))
+                  }
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <span className="text-[11px] text-slate-400 mt-1 block">
+                  Default: 2 (1st triggers warning, 2nd terminates)
+                </span>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold uppercase text-slate-600 dark:text-slate-400 mb-1.5">
+                  Custom Warning Message (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={lockdownWarningMessage}
+                  onChange={(e) => setLockdownWarningMessage(e.target.value)}
+                  placeholder="You have left the examination environment. If you do this again, your examination will be automatically submitted and terminated."
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

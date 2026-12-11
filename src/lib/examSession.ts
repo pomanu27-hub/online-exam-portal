@@ -29,13 +29,44 @@ export function getExamTiming(
   };
 }
 
+export type SubmissionReason =
+  | 'MANUAL_SUBMIT'
+  | 'TIME_EXPIRED'
+  | 'EXAM_LOCKDOWN_VIOLATION';
+
 /**
- * Finalizes an IN_PROGRESS submission using either passed answers (if within deadline)
- * or previously autosaved answers (if deadline passed).
+ * Formats the violation warning shown to students. Uses custom message if provided,
+ * falling back to the standard rule text.
+ */
+export function formatLockdownWarning(
+  violationCount: number,
+  maxViolations: number,
+  customMessage?: string | null
+): string {
+  if (violationCount >= maxViolations) {
+    return maxViolations === 2
+      ? 'Your examination has been automatically submitted because you violated the examination rules twice.'
+      : `Your examination has been automatically submitted because you reached the maximum limit of ${maxViolations} examination rule violations.`;
+  }
+
+  const baseText =
+    customMessage && customMessage.trim()
+      ? customMessage.trim()
+      : violationCount === 1 && maxViolations === 2
+      ? 'You have left the examination environment. If you do this again, your examination will be automatically submitted and terminated.'
+      : `You have left the examination environment (${maxViolations - violationCount} warning(s) remaining before automatic submission).`;
+
+  return `Warning ${violationCount}/${maxViolations}: ${baseText}`;
+}
+
+/**
+ * Finalizes an IN_PROGRESS submission atomically using either passed answers (if within deadline
+ * or terminating immediately with client state) or previously autosaved answers.
  */
 export async function finalizeSubmissionOnServer(
   submissionId: string,
-  submittedAnswers?: Record<string, string>
+  submittedAnswers?: Record<string, string>,
+  reason: SubmissionReason = 'MANUAL_SUBMIT'
 ) {
   const submission = await prisma.submission.findUnique({
     where: { id: submissionId },
@@ -54,7 +85,12 @@ export async function finalizeSubmissionOnServer(
   }
 
   if (submission.status !== 'IN_PROGRESS') {
-    return { submission, alreadySubmitted: true };
+    return {
+      submission,
+      alreadySubmitted: true,
+      hasCq: submission.exam.cqQuestions.length > 0,
+      autoFinalizedByDeadline: submission.submissionReason === 'TIME_EXPIRED',
+    };
   }
 
   const exam = submission.exam;
@@ -66,7 +102,11 @@ export async function finalizeSubmissionOnServer(
   );
 
   let rawAnswers: Record<string, string> = {};
-  if (!timing.isHardExpired && submittedAnswers && Object.keys(submittedAnswers).length > 0) {
+  if (
+    (!timing.isHardExpired || reason === 'EXAM_LOCKDOWN_VIOLATION') &&
+    submittedAnswers &&
+    Object.keys(submittedAnswers).length > 0
+  ) {
     rawAnswers = submittedAnswers;
   } else if (submission.answersJson) {
     try {
@@ -98,14 +138,25 @@ export async function finalizeSubmissionOnServer(
 
   const hasCq = exam.cqQuestions.length > 0;
   const newStatus = hasCq ? 'SUBMITTED' : 'GRADED';
-  const submittedAt = timing.isHardExpired ? timing.deadlineAt : new Date();
+  const effectiveReason: SubmissionReason =
+    reason === 'EXAM_LOCKDOWN_VIOLATION'
+      ? 'EXAM_LOCKDOWN_VIOLATION'
+      : timing.isHardExpired
+      ? 'TIME_EXPIRED'
+      : reason;
+  const now = new Date();
+  const submittedAt =
+    effectiveReason === 'TIME_EXPIRED' ? timing.deadlineAt : now;
 
-  const updatedSubmission = await prisma.submission.update({
-    where: { id: submission.id },
+  // Atomic conditional update ensures repeated/concurrent submit calls never duplicate or overwrite
+  const claim = await prisma.submission.updateMany({
+    where: { id: submission.id, status: 'IN_PROGRESS' },
     data: {
       answersJson: JSON.stringify(formattedAnswers),
       submittedAt,
       status: newStatus,
+      submissionReason: effectiveReason,
+      terminatedAt: effectiveReason === 'EXAM_LOCKDOWN_VIOLATION' ? now : null,
       mcqScore: scoringResult.finalScore,
       mcqCorrect: scoringResult.correctCount,
       mcqWrong: scoringResult.wrongCount,
@@ -115,11 +166,25 @@ export async function finalizeSubmissionOnServer(
     },
   });
 
+  if (claim.count === 0) {
+    const existing = await prisma.submission.findUnique({ where: { id: submission.id } });
+    return {
+      submission: existing || submission,
+      alreadySubmitted: true,
+      hasCq,
+      autoFinalizedByDeadline: existing?.submissionReason === 'TIME_EXPIRED',
+    };
+  }
+
+  const updatedSubmission = await prisma.submission.findUnique({
+    where: { id: submission.id },
+  });
+
   return {
-    submission: updatedSubmission,
+    submission: updatedSubmission!,
     scoring: scoringResult,
     hasCq,
     alreadySubmitted: false,
-    autoFinalizedByDeadline: timing.isHardExpired,
+    autoFinalizedByDeadline: effectiveReason === 'TIME_EXPIRED',
   };
 }

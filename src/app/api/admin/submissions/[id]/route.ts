@@ -31,6 +31,9 @@ export async function GET(
           orderBy: { uploadedAt: 'asc' },
         },
         cqEvaluations: true,
+        violations: {
+          orderBy: { violationNumber: 'asc' },
+        },
       },
     });
 

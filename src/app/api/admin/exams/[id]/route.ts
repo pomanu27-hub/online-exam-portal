@@ -96,6 +96,10 @@ export async function PUT(
       questionPaperName,
       status,
       optionsPerMcqGlobal,
+      lockdownEnabled,
+      maxViolations,
+      lockdownWarningMessage,
+      autoSubmitOnViolation,
       mcqQuestions,
       cqQuestions,
     } = body;
@@ -164,6 +168,22 @@ export async function PUT(
           optionsPerMcqGlobal: Number.isFinite(parsedGlobalOpts)
             ? Math.min(6, Math.max(2, parsedGlobalOpts))
             : 4,
+          ...(lockdownEnabled !== undefined
+            ? { lockdownEnabled: Boolean(lockdownEnabled) }
+            : {}),
+          ...(maxViolations !== undefined && Number.isFinite(parseInt(maxViolations, 10))
+            ? { maxViolations: Math.min(10, Math.max(1, parseInt(maxViolations, 10))) }
+            : {}),
+          ...(lockdownWarningMessage !== undefined
+            ? {
+                lockdownWarningMessage: lockdownWarningMessage
+                  ? String(lockdownWarningMessage).trim()
+                  : null,
+              }
+            : {}),
+          ...(autoSubmitOnViolation !== undefined
+            ? { autoSubmitOnViolation: Boolean(autoSubmitOnViolation) }
+            : {}),
           mcqQuestions: {
             create: (mcqQuestions || []).map((q: any, idx: number) => ({
               questionNumber: q.questionNumber || idx + 1,

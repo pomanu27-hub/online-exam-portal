@@ -28,6 +28,8 @@ interface SubmissionItem {
   mcqCorrect: number | null;
   mcqWrong: number | null;
   mcqSkipped: number | null;
+  violationCount?: number;
+  submissionReason?: string;
   student: {
     id: string;
     name: string;
@@ -267,6 +269,20 @@ export default function AdminSubmissionsPage() {
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400">
                           In Progress
                         </span>
+                      )}
+                      {((sub.violationCount ?? 0) > 0 || sub.submissionReason === 'EXAM_LOCKDOWN_VIOLATION') && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {sub.submissionReason === 'EXAM_LOCKDOWN_VIOLATION' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300">
+                              LOCKDOWN TERMINATED
+                            </span>
+                          )}
+                          {(sub.violationCount ?? 0) > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              {sub.violationCount} Violation(s)
+                            </span>
+                          )}
+                        </div>
                       )}
                     </td>
 

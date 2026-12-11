@@ -22,6 +22,9 @@ import {
   Maximize2,
   ChevronRight,
   Layers,
+  ShieldAlert,
+  WifiOff,
+  Lock,
 } from 'lucide-react';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -79,13 +82,31 @@ export default function TakeExamPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
 
+  // Examination Lockdown / Anti-Cheating state
+  const [violationCount, setViolationCount] = useState<number>(0);
+  const [lockdownWarning, setLockdownWarning] = useState<string | null>(null);
+  const [showWarningModal, setShowWarningModal] = useState(false);
+  const [terminatedMessage, setTerminatedMessage] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+
   // Autosave state
   const [autosaveStatus, setAutosaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const answersRef = useRef(answers);
   const markedRef = useRef(markedForReview);
   const initCalledForRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
+  const terminatedRef = useRef(false);
+  const isOfflineRef = useRef(false);
+  const isUnloadingRef = useRef(false);
+  const filePickerActiveRef = useRef(false);
+  const episodeActiveRef = useRef<string | null>(null);
+  const wasFullscreenRef = useRef(false);
   answersRef.current = answers;
   markedRef.current = markedForReview;
+  isSubmittingRef.current = isSubmitting;
+  terminatedRef.current = Boolean(terminatedMessage);
+  isOfflineRef.current = isOffline;
 
   // Question paper viewing & zoom
   const [zoomLevel, setZoomLevel] = useState(100);
@@ -126,13 +147,28 @@ export default function TakeExamPage() {
         return;
       }
 
-      // If active submission exists, restore state
+      // If active submission exists, restore state including persistent violation count
       if (data.submission && data.submission.status === 'IN_PROGRESS') {
         setSubmission(data.submission);
         setAnswers(data.submission.answers || {});
         setMarkedForReview(data.submission.markedForReview || []);
         setCqFiles(data.submission.cqFiles || []);
         setRemainingSeconds(data.submission.remainingSeconds ?? data.exam.durationMinutes * 60);
+        const existingViolations = data.submission.violationCount || 0;
+        setViolationCount(existingViolations);
+        if (existingViolations > 0 && data.exam.lockdownEnabled) {
+          const maxV = data.exam.maxViolations || 2;
+          const persistedMsg =
+            data.exam.lockdownWarningMessage?.trim()
+              ? `Warning ${existingViolations}/${maxV}: ${data.exam.lockdownWarningMessage.trim()}`
+              : existingViolations === 1 && maxV === 2
+              ? 'Warning 1/2: You have left the examination environment. If you do this again, your examination will be automatically submitted and terminated.'
+              : `Warning ${existingViolations}/${maxV}: You have left the examination environment (${Math.max(
+                  0,
+                  maxV - existingViolations
+                )} warning(s) remaining).`;
+          setLockdownWarning(persistedMsg);
+        }
       } else {
         // Start new submission
         const startRes = await fetch(`/api/student/exams/${examId}/start`, {
@@ -147,6 +183,7 @@ export default function TakeExamPage() {
 
         setSubmission(startData.submission);
         setRemainingSeconds(startData.remainingSeconds);
+        setViolationCount(startData.submission?.violationCount || 0);
       }
 
       // If question paper is docx, fetch HTML conversion securely via examId
@@ -191,7 +228,7 @@ export default function TakeExamPage() {
 
   // Countdown timer effect
   useEffect(() => {
-    if (remainingSeconds === null || isSubmitting) return;
+    if (remainingSeconds === null || isSubmitting || terminatedMessage) return;
 
     if (remainingSeconds <= 0) {
       handleAutoSubmit('Time has expired! Submitting your exam automatically...');
@@ -210,13 +247,17 @@ export default function TakeExamPage() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [remainingSeconds, isSubmitting]);
+  }, [remainingSeconds, isSubmitting, terminatedMessage]);
 
   // Periodic autosave every 5 seconds
   useEffect(() => {
-    if (!submission || isSubmitting) return;
+    if (!submission || isSubmitting || terminatedMessage) return;
 
     const interval = setInterval(async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setAutosaveStatus('error');
+        return;
+      }
       try {
         setAutosaveStatus('saving');
         const res = await fetch(`/api/student/exams/${examId}/autosave`, {
@@ -229,6 +270,13 @@ export default function TakeExamPage() {
         });
 
         const data = await res.json();
+        if (data.terminated) {
+          setTerminatedMessage(
+            'Your examination has been automatically submitted because you violated the examination rules twice.'
+          );
+          setIsSubmitting(true);
+          return;
+        }
         if (data.timeExpired) {
           handleAutoSubmit('Exam time is up.');
           return;
@@ -240,20 +288,205 @@ export default function TakeExamPage() {
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [submission, examId, isSubmitting]);
+  }, [submission, examId, isSubmitting, terminatedMessage]);
 
-  // Prevent accidental page leave / reload
+  // Network connectivity listener (prevent offline drops from causing false cheating flags)
+  useEffect(() => {
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => setIsOffline(false);
+    if (typeof window !== 'undefined') {
+      setIsOffline(!navigator.onLine);
+      window.addEventListener('offline', handleOffline);
+      window.addEventListener('online', handleOnline);
+      return () => {
+        window.removeEventListener('offline', handleOffline);
+        window.removeEventListener('online', handleOnline);
+      };
+    }
+  }, []);
+
+  // Examination Lockdown: report focus loss / tab switch / fullscreen exit cleanly to server
+  const reportLockdownViolation = useCallback(
+    async (violationType: string, details: string) => {
+      if (
+        terminatedRef.current ||
+        isSubmittingRef.current ||
+        isUnloadingRef.current ||
+        isOfflineRef.current ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
+        return;
+      }
+      if (filePickerActiveRef.current && document.visibilityState === 'visible') {
+        return;
+      }
+
+      if (!episodeActiveRef.current) {
+        episodeActiveRef.current = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      }
+      const episodeId = episodeActiveRef.current;
+
+      try {
+        const res = await fetch(`/api/student/exams/${examId}/violation`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            violationType,
+            details,
+            episodeId,
+            answers: answersRef.current,
+            markedForReview: markedRef.current,
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (typeof data.violationCount === 'number') {
+          setViolationCount(data.violationCount);
+        }
+
+        if (data.terminated) {
+          setIsSubmitting(true);
+          setShowSubmitModal(false);
+          setShowWarningModal(false);
+          setTerminatedMessage(
+            data.message ||
+              'Your examination has been automatically submitted because you violated the examination rules twice.'
+          );
+          if (data.submission) {
+            setSubmission((prev: any) => ({ ...prev, ...data.submission }));
+          }
+        } else if (data.message && (data.recorded || data.violationCount > 0)) {
+          setLockdownWarning(data.message);
+          setShowWarningModal(true);
+        }
+      } catch {
+        // Network drops / aborted requests during disconnection never count as cheating violations
+      }
+    },
+    [examId]
+  );
+
+  // Attach desktop + mobile browser lockdown event listeners
+  useEffect(() => {
+    if (
+      !submission ||
+      submission.status !== 'IN_PROGRESS' ||
+      !exam?.lockdownEnabled ||
+      isSubmitting ||
+      terminatedMessage
+    ) {
+      return;
+    }
+
+    let blurTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const resetEpisodeWhenFocused = () => {
+      filePickerActiveRef.current = false;
+      if (document.visibilityState === 'visible' && document.hasFocus()) {
+        episodeActiveRef.current = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        reportLockdownViolation('TAB_SWITCH', 'Switched tab, minimized browser, or switched app');
+      } else {
+        resetEpisodeWhenFocused();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (blurTimeout) clearTimeout(blurTimeout);
+      blurTimeout = setTimeout(() => {
+        if (filePickerActiveRef.current && document.visibilityState === 'visible') {
+          return;
+        }
+        if (document.visibilityState === 'hidden' || !document.hasFocus()) {
+          reportLockdownViolation('WINDOW_BLUR', 'Window lost focus or switched application');
+        }
+      }, 150);
+    };
+
+    const handleWindowFocus = () => {
+      if (blurTimeout) clearTimeout(blurTimeout);
+      resetEpisodeWhenFocused();
+    };
+
+    const handleFullscreenChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (active) {
+        wasFullscreenRef.current = true;
+      } else if (wasFullscreenRef.current) {
+        reportLockdownViolation('FULLSCREEN_EXIT', 'Exited examination fullscreen mode');
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+    return () => {
+      if (blurTimeout) clearTimeout(blurTimeout);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [submission, exam?.lockdownEnabled, isSubmitting, terminatedMessage, reportLockdownViolation]);
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+        wasFullscreenRef.current = true;
+      } else {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      // Fullscreen may be restricted on some mobile browsers (e.g. iOS Safari)
+    }
+  };
+
+  // Prevent accidental page leave / reload (does not itself auto-trigger cheating violation on reload)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!isSubmitting) {
+      isUnloadingRef.current = true;
+      if (!isSubmitting && !terminatedMessage) {
         e.preventDefault();
         e.returnValue = '';
+      }
+      setTimeout(() => {
+        isUnloadingRef.current = false;
+      }, 2000);
+    };
+
+    const handleLinkClick = (e: MouseEvent) => {
+      if (isSubmittingRef.current || terminatedRef.current) return;
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (anchor && anchor.getAttribute('href')?.startsWith('/') && !anchor.download) {
+        const ok = window.confirm(
+          'Leaving this examination page will pause your work. Are you sure you want to navigate away?'
+        );
+        if (!ok) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
       }
     };
 
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isSubmitting]);
+    document.addEventListener('click', handleLinkClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('click', handleLinkClick, true);
+    };
+  }, [isSubmitting, terminatedMessage]);
 
   // Resizable split divider mouse drag handlers
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -541,20 +774,57 @@ export default function TakeExamPage() {
           </span>
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-mono">
             <span>•</span>
-            <span
-              className={`inline-block w-2 h-2 rounded-full ${
-                autosaveStatus === 'saving'
-                  ? 'bg-amber-400 animate-ping'
-                  : autosaveStatus === 'saved'
-                  ? 'bg-emerald-400'
-                  : 'bg-red-400'
-              }`}
-            />
-            <span>{autosaveStatus === 'saving' ? 'Saving...' : 'Autosaved'}</span>
+            {isOffline ? (
+              <span className="inline-flex items-center gap-1 text-amber-500 font-sans font-semibold">
+                <WifiOff className="w-3.5 h-3.5" />
+                Offline (no false violation)
+              </span>
+            ) : (
+              <>
+                <span
+                  className={`inline-block w-2 h-2 rounded-full ${
+                    autosaveStatus === 'saving'
+                      ? 'bg-amber-400 animate-ping'
+                      : autosaveStatus === 'saved'
+                      ? 'bg-emerald-400'
+                      : 'bg-red-400'
+                  }`}
+                />
+                <span>{autosaveStatus === 'saving' ? 'Saving...' : 'Autosaved'}</span>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {exam.lockdownEnabled && (
+            <div
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold ${
+                violationCount > 0
+                  ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300'
+              }`}
+              title="Tab switches and focus loss are monitored on the server"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>
+                Warnings: {violationCount}/{exam.maxViolations || 2}
+              </span>
+            </div>
+          )}
+
+          {exam.lockdownEnabled && (
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Toggle Fullscreen"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            </button>
+          )}
+
           {/* Countdown Timer */}
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
             <Clock className={`w-4 h-4 ${timerColor}`} />
@@ -574,6 +844,19 @@ export default function TakeExamPage() {
           </button>
         </div>
       </div>
+
+      {/* Persistent Warning Banner after 1st Violation */}
+      {lockdownWarning && !terminatedMessage && (
+        <div className="bg-amber-500 text-slate-950 px-4 py-2 text-xs sm:text-sm font-bold flex items-center justify-between gap-3 shrink-0 z-20">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{lockdownWarning}</span>
+          </div>
+          <span className="font-mono text-xs bg-black/15 px-2 py-0.5 rounded-md shrink-0">
+            {violationCount}/{exam.maxViolations || 2}
+          </span>
+        </div>
+      )}
 
       {/* Mobile Tab Switcher (< 768px) */}
       <div className="flex md:hidden bg-slate-200 dark:bg-slate-800 p-1 border-b border-slate-300 dark:border-slate-700">
@@ -950,11 +1233,18 @@ export default function TakeExamPage() {
                       <input
                         type="file"
                         multiple
+                        onClick={() => {
+                          filePickerActiveRef.current = true;
+                          setTimeout(() => {
+                            filePickerActiveRef.current = false;
+                          }, 30000);
+                        }}
                         onChange={(e) => {
+                          filePickerActiveRef.current = false;
                           handleCqFileUpload(cq.questionNumber, e.target.files);
                           e.target.value = '';
                         }}
-                        disabled={isUploading}
+                        disabled={isUploading || Boolean(terminatedMessage)}
                         className="hidden"
                       />
                     </label>
@@ -1026,6 +1316,75 @@ export default function TakeExamPage() {
           )}
         </div>
       </div>
+
+      {/* Lockdown Warning Modal (First Violation) */}
+      {showWarningModal && lockdownWarning && !terminatedMessage && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border-2 border-amber-500">
+            <div className="flex items-center gap-3 text-amber-600 dark:text-amber-400 mb-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  Examination Lockdown Warning
+                </h3>
+                <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400">
+                  Violation {violationCount} of {exam.maxViolations || 2}
+                </span>
+              </div>
+            </div>
+            <p className="text-sm text-slate-700 dark:text-slate-200 font-medium leading-relaxed mb-5">
+              {lockdownWarning}
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowWarningModal(false)}
+                className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-xl text-xs sm:text-sm transition-colors"
+              >
+                I Understand — Return to Exam
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Locked & Auto-Submitted Modal (Violation Limit Reached) */}
+      {terminatedMessage && (
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-7 shadow-2xl border-2 border-red-600 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-950/70 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-4">
+              <Lock className="w-7 h-7" />
+            </div>
+            <span className="px-3 py-1 rounded-full bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 text-xs font-mono font-bold">
+              EXAM_LOCKDOWN_VIOLATION ({violationCount}/{exam.maxViolations || 2})
+            </span>
+            <h3 className="text-xl font-extrabold text-slate-900 dark:text-white mt-3 mb-2">
+              Examination Terminated &amp; Submitted
+            </h3>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-6">
+              {terminatedMessage}
+            </p>
+            <p className="text-xs text-slate-400 mb-5">
+              Your answer sheet is locked, the timer has been stopped, and all saved MCQ answers and uploaded CQ files have been submitted.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                router.push(
+                  `/student/exams/${examId}/result${
+                    submission?.id ? `?submissionId=${submission.id}` : ''
+                  }`
+                )
+              }
+              className="w-full px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm shadow-lg shadow-blue-500/25 transition-all"
+            >
+              View Examination Result
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Modal on Submit */}
       {showSubmitModal && (
