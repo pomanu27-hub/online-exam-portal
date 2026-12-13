@@ -24,6 +24,9 @@ model User {
   announcements          ClassroomAnnouncement[]
   createdExams           Exam[]                  @relation("TeacherExams")
   submissions            Submission[]
+  createdBanners         HomepageBanner[]        @relation("BannerCreator")
+  updatedBanners         HomepageBanner[]        @relation("BannerUpdater")
+  bannerLogs             HomepageBannerLog[]
 }
 
 model Classroom {
@@ -202,4 +205,45 @@ model CqEvaluation {
   submission       Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
   @@unique([submissionId, cqQuestionNumber])
+}
+
+model HomepageBanner {
+  id             String              @id @default(cuid())
+  title          String
+  description    String?
+  universityName String              @map("university_name")
+  imageUrl       String              @map("image_url")
+  mobileImageUrl String?             @map("mobile_image_url")
+  sourceUrl      String?             @map("source_url")
+  attribution    String?
+  displayOrder   Int                 @default(0) @map("display_order")
+  isActive       Boolean             @default(true) @map("is_active")
+  duration       Int                 @default(5)
+  createdBy      String?             @map("created_by")
+  updatedBy      String?             @map("updated_by")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+  creator        User?               @relation("BannerCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  updater        User?               @relation("BannerUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
+  logs           HomepageBannerLog[]
+
+  @@index([isActive, displayOrder])
+  @@map("homepage_banners")
+}
+
+model HomepageBannerLog {
+  id          String          @id @default(cuid())
+  bannerId    String?         @map("banner_id")
+  bannerTitle String?         @map("banner_title")
+  action      String          // "UPLOAD" | "CREATE" | "UPDATE" | "REORDER" | "TOGGLE" | "DELETE" | "SEED"
+  actorId     String?         @map("actor_id")
+  actorName   String?         @map("actor_name")
+  details     String?
+  createdAt   DateTime        @default(now()) @map("created_at")
+  banner      HomepageBanner? @relation(fields: [bannerId], references: [id], onDelete: SetNull)
+  actor       User?           @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([bannerId])
+  @@map("homepage_banner_logs")
 }

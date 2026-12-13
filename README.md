@@ -1,6 +1,6 @@
 # Online Exam Portal & Evaluation System (অনলাইন পরীক্ষা পোর্টাল)
 
-A comprehensive, production-ready online examination website built with **Next.js 15 (App Router)**, **TypeScript**, **Tailwind CSS**, and **Prisma ORM with SQLite**.
+A comprehensive, production-ready online examination website built with **Next.js 15 (App Router)**, **TypeScript**, **Tailwind CSS**, **Prisma ORM (PostgreSQL / Supabase)**, and **Supabase Storage**.
 
 ---
 
@@ -12,6 +12,7 @@ A comprehensive, production-ready online examination website built with **Next.j
 - **Teacher (`TEACHER`)**:
   - Dedicated Teacher Registration (`/register/teacher`) with institution & phone details and independent login.
   - **Teacher Classrooms Dashboard** (`/teacher/classrooms`): Create unlimited classrooms (e.g., `HSC Physics 2027`, `HSC Mathematics 2027`) with optional cover banner upload, grade, institution, and joining controls.
+  - **Homepage Banner Management** (`/teacher/banners`): Manage the live 32-university 3D engineering homepage slideshow — upload desktop & mobile campus images to Supabase Storage (`homepage-banners`), select from the verified 32-university media archive, reorder via drag & drop, enable/disable slides, preview desktop/mobile viewports, set slide duration, and publish immediately without redeploying (enforced with Supabase PostgreSQL RLS via `prisma/homepage-banners-rls.sql`).
   - **Classroom Workspace** (`/teacher/classrooms/[id]`): 5 dedicated tabs — **Stream / Announcements** (post classroom notices), **Students** (approve/reject pending requests, search roster, view student profiles & exam history, remove members), **Examinations** (create/edit/publish/unpublish exams inside the classroom, schedule availability dates, grade CQ answers, export CSV), **Results** (classroom-wide score table), and **Classroom Settings** (enable/disable joining, toggle teacher approval requirement, regenerate joining code, revoke & regenerate invitation link).
   - Create & Edit Exams (`/teacher/exams/create`): Upload **PDF** or **Word (.docx)** question papers, `+/-` dynamic MCQ & CQ builders, configurable 2–6 options per MCQ, answer keys + bilingual explanations, Draft/Publish & post-publish edits.
 - **Student (`STUDENT`)**:

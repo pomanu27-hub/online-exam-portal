@@ -23,7 +23,9 @@ export default function HomePage() {
   const { user } = useAuth();
   const [showIntro, setShowIntro] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [slides, setSlides] = useState<UniversitySlide[]>(ENGINEERING_UNIVERSITIES);
   const [heroSlide, setHeroSlide] = useState<UniversitySlide>(ENGINEERING_UNIVERSITIES[0]);
+  const [heroSlideIndex, setHeroSlideIndex] = useState(0);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -37,7 +39,22 @@ export default function HomePage() {
       setShowIntro(true);
     }
 
-    return () => mq.removeEventListener('change', handleMotionChange);
+    // Fetch live teacher-published homepage banners immediately without redeploying
+    let cancelled = false;
+    fetch('/api/banners', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.slides) && data.slides.length > 0) {
+          setSlides(data.slides);
+          setHeroSlide(data.slides[0]);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      mq.removeEventListener('change', handleMotionChange);
+    };
   }, []);
 
   const handleIntroComplete = useCallback(() => {
@@ -55,18 +72,22 @@ export default function HomePage() {
       <EngineeringIntro
         open={showIntro}
         reducedMotion={reducedMotion}
+        slides={slides}
         onComplete={handleIntroComplete}
       />
 
       {/* Cinematic Engineering & University Hero Section */}
       <section className="relative overflow-hidden min-h-[540px] flex items-center pt-12 pb-20 md:pt-20 md:pb-24 bg-[#040d21] text-white">
-        {/* Continuous Automatic University Campus Slideshow (every 4.5s) */}
+        {/* Continuous Automatic University Campus Slideshow (teacher-configurable duration & order) */}
         <UniversityBackdrop
-          intervalMs={4500}
+          slides={slides}
           reducedMotion={reducedMotion}
-          startIndex={1}
+          startIndex={0}
           overlayStrength="medium"
-          onSlideChange={(slide) => setHeroSlide(slide)}
+          onSlideChange={(slide, index) => {
+            setHeroSlide(slide);
+            setHeroSlideIndex(index);
+          }}
         />
 
         {/* Subtle Moving 3D CAD, Gears, Bridges, Equations & Fluid Overlays */}
@@ -163,14 +184,30 @@ export default function HomePage() {
           </div>
 
           {/* Active Campus Label Badge */}
-          <div className="mt-10 flex justify-center sm:justify-start">
-            <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-950/65 backdrop-blur-md border border-white/15 text-left">
+          <div className="mt-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-950/65 backdrop-blur-md border border-white/15 text-left max-w-2xl">
               <MapPin className="w-4 h-4 text-cyan-300 shrink-0" />
-              <div className="text-xs">
-                <span className="font-bold text-cyan-300">{heroSlide.shortName}</span>
-                <span className="text-slate-300"> — {heroSlide.name} ({heroSlide.location})</span>
+              <div className="text-xs leading-snug">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-cyan-300">{heroSlide.shortName}</span>
+                  <span className="text-slate-200 font-medium">— {heroSlide.name}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-cyan-100">
+                    {heroSlideIndex + 1} / {slides.length}
+                  </span>
+                </div>
+                {heroSlide.title && (
+                  <p className="text-[11px] text-slate-300 mt-0.5 line-clamp-1">
+                    {heroSlide.title}
+                  </p>
+                )}
               </div>
             </div>
+
+            {heroSlide.attribution && (
+              <div className="text-[11px] text-slate-300/80 bg-slate-950/50 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 self-start sm:self-auto">
+                {heroSlide.attribution}
+              </div>
+            )}
           </div>
         </div>
       </section>

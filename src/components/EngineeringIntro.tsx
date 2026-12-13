@@ -12,17 +12,20 @@ const FADE_DURATION_MS = 650;
 interface EngineeringIntroProps {
   open: boolean;
   reducedMotion: boolean;
+  slides?: UniversitySlide[];
   onComplete: () => void;
 }
 
 export default function EngineeringIntro({
   open,
   reducedMotion,
+  slides,
   onComplete,
 }: EngineeringIntroProps) {
+  const effectiveSlides = slides && slides.length > 0 ? slides : ENGINEERING_UNIVERSITIES;
   const [exiting, setExiting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [currentSlide, setCurrentSlide] = useState<UniversitySlide>(ENGINEERING_UNIVERSITIES[0]);
+  const [currentSlide, setCurrentSlide] = useState<UniversitySlide>(effectiveSlides[0]);
 
   useEffect(() => {
     if (!open) {
@@ -81,6 +84,7 @@ export default function EngineeringIntro({
     >
       {/* Automatic Engineering University Slideshow (switches every 2.5s in intro so multiple campuses appear) */}
       <UniversityBackdrop
+        slides={effectiveSlides}
         intervalMs={2600}
         reducedMotion={reducedMotion}
         overlayStrength="strong"
