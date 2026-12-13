@@ -16,7 +16,6 @@ import {
   GraduationCap,
   ShieldCheck,
   LayoutDashboard,
-  Image as ImageIcon,
 } from 'lucide-react';
 
 export default function Navbar() {
@@ -33,14 +32,12 @@ export default function Navbar() {
     { href: '/admin/users', label: 'Users', icon: Users },
     { href: '/admin/classrooms', label: 'Classrooms', icon: GraduationCap },
     { href: '/admin/exams', label: 'All Exams', icon: FileText },
-    { href: '/teacher/banners', label: 'Homepage Banners', icon: ImageIcon },
   ];
 
   const teacherLinks = [
     { href: '/teacher/classrooms', label: 'My Classrooms', icon: GraduationCap },
     { href: '/teacher/exams', label: 'My Exams', icon: FileText },
     { href: '/teacher/exams/create', label: 'Create Exam', icon: PlusCircle },
-    { href: '/teacher/banners', label: 'Homepage Banners', icon: ImageIcon },
   ];
 
   const studentLinks = [

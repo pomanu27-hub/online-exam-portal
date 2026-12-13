@@ -1,144 +1,84 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ENGINEERING_UNIVERSITIES, UniversitySlide } from '@/lib/universities';
+import { ENGINEERING_UNIVERSITIES } from '@/lib/universities';
 
-const SAFE_FALLBACK_IMAGE = '/universities/mit.jpg';
-
-interface UniversityBackdropProps {
-  slides?: UniversitySlide[];
-  intervalMs?: number;
-  reducedMotion?: boolean;
-  startIndex?: number;
-  overlayStrength?: 'strong' | 'medium';
-  onSlideChange?: (slide: UniversitySlide, index: number) => void;
-}
-
-export default function UniversityBackdrop({
-  slides,
-  intervalMs,
-  reducedMotion = false,
-  startIndex = 0,
-  overlayStrength = 'strong',
-  onSlideChange,
-}: UniversityBackdropProps) {
-  const effectiveSlides = slides && slides.length > 0 ? slides : ENGINEERING_UNIVERSITIES;
-  const totalSlides = effectiveSlides.length;
-
-  const [activeIndex, setActiveIndex] = useState(startIndex % totalSlides);
-  const [prevIndex, setPrevIndex] = useState<number | null>(null);
-  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
-
-  // Clamp index cleanly if the live banner list length shrinks after teacher edits
-  useEffect(() => {
-    setActiveIndex((curr) => (curr >= totalSlides ? 0 : curr));
-    setPrevIndex((prev) => (prev !== null && prev >= totalSlides ? null : prev));
-  }, [totalSlides]);
-
-  const safeIndex = activeIndex % totalSlides;
-  const activeSlide = effectiveSlides[safeIndex] || ENGINEERING_UNIVERSITIES[0];
-  const prevSlide = prevIndex !== null ? effectiveSlides[prevIndex % totalSlides] : null;
-
-  // Resolve image URL with broken-image fallback protection
-  const getSafeDesktopUrl = (slide: UniversitySlide) =>
-    brokenImages[slide.image] ? SAFE_FALLBACK_IMAGE : slide.image;
-
-  const getSafeMobileUrl = (slide: UniversitySlide) =>
-    slide.mobileImage && !brokenImages[slide.mobileImage] ? slide.mobileImage : null;
-
-  // Preload the next upcoming campus photograph (both desktop & mobile if configured) for zero-flicker transitions
-  useEffect(() => {
-    if (totalSlides <= 1) return;
-    const nextIdx = (safeIndex + 1) % totalSlides;
-    const nextSlide = effectiveSlides[nextIdx];
-    if (!nextSlide) return;
-
-    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
-    const preloadSrc =
-      isMobileViewport && nextSlide.mobileImage
-        ? getSafeMobileUrl(nextSlide) || getSafeDesktopUrl(nextSlide)
-        : getSafeDesktopUrl(nextSlide);
-
-    const preloader = new window.Image();
-    preloader.src = preloadSrc;
-  }, [safeIndex, totalSlides, effectiveSlides, brokenImages]);
-
-  // Notify parent of active slide
-  useEffect(() => {
-    if (onSlideChange && activeSlide) {
-      onSlideChange(activeSlide, safeIndex);
-    }
-  }, [safeIndex, activeSlide, onSlideChange]);
-
-  // Advance slide automatically using teacher-configured duration (default 5s)
-  const slideDelayMs =
-    typeof intervalMs === 'number'
-      ? intervalMs
-      : Math.max(2000, (activeSlide?.duration || 5) * 1000);
+/**
+ * Full-width seamless continuous left-to-right carousel showcasing authentic
+ * engineering university campus photographs worldwide. Zero counters, zero pagination,
+ * and full reduced-motion accessibility support.
+ */
+export default function UniversityBackdrop() {
+  const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
-    if (totalSlides <= 1) return;
-    const timer = setTimeout(() => {
-      setPrevIndex(safeIndex);
-      setActiveIndex((safeIndex + 1) % totalSlides);
-    }, slideDelayMs);
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener('change', onChange);
 
-    return () => clearTimeout(timer);
-  }, [safeIndex, totalSlides, slideDelayMs]);
+    // Preload remaining campus images in gentle background steps
+    let index = 0;
+    const batchPreload = () => {
+      const end = Math.min(ENGINEERING_UNIVERSITIES.length, index + 6);
+      for (; index < end; index++) {
+        const img = new window.Image();
+        img.src = ENGINEERING_UNIVERSITIES[index].image;
+      }
+      if (index < ENGINEERING_UNIVERSITIES.length) {
+        timer = window.setTimeout(batchPreload, 900);
+      }
+    };
 
-  const activeDesktopSrc = getSafeDesktopUrl(activeSlide);
-  const activeMobileSrc = getSafeMobileUrl(activeSlide);
-  const prevDesktopSrc = prevSlide ? getSafeDesktopUrl(prevSlide) : null;
-  const prevMobileSrc = prevSlide ? getSafeMobileUrl(prevSlide) : null;
+    let timer = window.setTimeout(batchPreload, 400);
+    return () => {
+      window.clearTimeout(timer);
+      mq.removeEventListener('change', onChange);
+    };
+  }, []);
 
-  const markBroken = (src: string | null | undefined) => {
-    if (!src || src === SAFE_FALLBACK_IMAGE) return;
-    setBrokenImages((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
-  };
+  const renderCards = (prefix: string, isDuplicateTrack: boolean) =>
+    ENGINEERING_UNIVERSITIES.map((uni, idx) => (
+      <figure
+        key={`${prefix}-${uni.id}`}
+        aria-hidden={isDuplicateTrack ? 'true' : undefined}
+        className="relative shrink-0 w-[72vw] sm:w-[44vw] md:w-[32vw] lg:w-[24vw] h-[250px] sm:h-[310px] md:h-[350px] lg:h-[390px] overflow-hidden bg-slate-900 select-none border-r border-slate-950/60"
+      >
+        <img
+          src={uni.image}
+          alt={isDuplicateTrack ? '' : `${uni.name} campus`}
+          loading={!isDuplicateTrack && idx < 6 ? 'eager' : 'lazy'}
+          decoding="async"
+          className="w-full h-full object-cover object-center"
+        />
+
+        {/* Subtle photographic bottom vignette for crisp university identification */}
+        <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent px-4 pt-10 pb-3.5 text-left">
+          <div className="text-xs sm:text-sm font-semibold text-white tracking-tight truncate">
+            {uni.shortName}
+          </div>
+          <div className="text-[11px] text-slate-200/85 truncate">
+            {uni.location}
+          </div>
+        </figcaption>
+      </figure>
+    ));
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#040d21]">
-      {/* Outgoing slide during crossfade */}
-      {prevSlide && prevSlide.id !== activeSlide.id && prevDesktopSrc && (
-        <picture>
-          {prevMobileSrc && <source media="(max-width: 767px)" srcSet={prevMobileSrc} />}
-          <img
-            key={`prev-${prevSlide.id}-${safeIndex}`}
-            src={prevDesktopSrc}
-            alt=""
-            aria-hidden="true"
-            loading="lazy"
-            decoding="async"
-            onError={() => markBroken(prevSlide.image)}
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-0 transition-opacity duration-1000"
-          />
-        </picture>
-      )}
-
-      {/* Active campus photograph with subtle Ken Burns zoom & responsive crop */}
-      <picture>
-        {activeMobileSrc && <source media="(max-width: 767px)" srcSet={activeMobileSrc} />}
-        <img
-          key={`active-${activeSlide.id}-${safeIndex}`}
-          src={activeDesktopSrc}
-          alt={`${activeSlide.name} campus`}
-          loading={safeIndex === startIndex % totalSlides ? 'eager' : 'lazy'}
-          decoding="async"
-          onError={() => markBroken(activeSlide.image)}
-          className={`absolute inset-0 w-full h-full object-cover object-center opacity-100 transition-opacity duration-1000 ${
-            reducedMotion ? '' : 'animate-kenburns'
-          }`}
-        />
-      </picture>
-
-      {/* Dark Navy Cinematic Overlay for Crisp Readability */}
+    <div
+      aria-label="Engineering Universities Showcase"
+      className={`w-full bg-slate-950 ${
+        reducedMotion ? 'overflow-x-auto' : 'overflow-hidden'
+      }`}
+    >
       <div
-        className={`absolute inset-0 ${
-          overlayStrength === 'strong'
-            ? 'bg-gradient-to-br from-[#030b1e]/85 via-[#07193a]/78 to-[#0b1128]/88'
-            : 'bg-gradient-to-b from-[#040d21]/82 via-[#081a3e]/75 to-[#040d21]/92'
+        className={`flex flex-nowrap w-max ${
+          reducedMotion ? '' : 'animate-university-marquee-ltr'
         }`}
-      />
+      >
+        {renderCards('track-a', false)}
+        {!reducedMotion && renderCards('track-b', true)}
+      </div>
     </div>
   );
 }

@@ -17,7 +17,6 @@ import {
   AlertCircle,
   Bell,
   ArrowRight,
-  Image as ImageIcon,
 } from 'lucide-react';
 
 interface ClassroomSummary {
@@ -202,14 +201,7 @@ export default function TeacherClassroomsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/teacher/banners"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-cyan-300 dark:border-cyan-800 bg-cyan-50 dark:bg-cyan-950/40 text-cyan-800 dark:text-cyan-200 hover:bg-cyan-100 dark:hover:bg-cyan-900/50 font-semibold text-sm transition-colors"
-          >
-            <ImageIcon className="w-4 h-4" />
-            Homepage Banner Management
-          </Link>
+        <div className="flex items-center gap-3">
           <Link
             href="/teacher/exams/create"
             className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 font-semibold text-sm transition-colors"
@@ -224,33 +216,6 @@ export default function TeacherClassroomsPage() {
             Create Classroom
           </button>
         </div>
-      </div>
-
-      {/* Homepage Banner Management Quick Card */}
-      <div className="mb-6 p-5 rounded-2xl bg-gradient-to-r from-[#071530] via-[#0b1f47] to-indigo-950 text-white border border-cyan-500/30 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 flex items-center justify-center shrink-0">
-            <ImageIcon className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-white">Homepage Banner Management</h2>
-              <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 text-[11px] font-semibold">
-                Live Slideshow
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-              Upload authentic campus photos, select from the 32-university archive, reorder slides by drag &amp; drop, configure duration, and publish live immediately.
-            </p>
-          </div>
-        </div>
-        <Link
-          href="/teacher/banners"
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm shadow-md shadow-cyan-500/25 transition-all shrink-0"
-        >
-          Manage Homepage Banners
-          <ArrowRight className="w-4 h-4" />
-        </Link>
       </div>
 
       {error && (
